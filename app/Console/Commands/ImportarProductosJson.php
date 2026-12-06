@@ -72,16 +72,12 @@ class ImportarProductosJson extends Command
                 if ($nombre === '') {
                     throw new \RuntimeException("{$ref}: producto sin nombre.");
                 }
-                // Primero el repetido dentro del mismo archivo (otro modelo con el mismo
-                // nombre dictado): se diferencia por precio. Después, lo que ya estaba
-                // en el sistema antes de importar: eso no se duplica.
+                // Repetido dentro del mismo archivo = otro modelo dictado con el mismo
+                // nombre: se crea igual, tal cual, y se avisa para corregirlo a mano.
+                // Lo que ya estaba en el sistema ANTES de importar no se duplica.
                 if (isset($vistosEnArchivo[$clave])) {
-                    $nuevo = "{$nombre} - Bs ".$this->bs($fila['precio_venta'] ?? 0);
-                    $this->avisos[] = "{$ref}: nombre repetido en el archivo, se crea como \"{$nuevo}\".";
-                    $nombre = $nuevo;
-                    $clave = $this->normalizar($nombre);
-                }
-                if (isset($existentes[$clave])) {
+                    $this->avisos[] = "{$ref}: \"{$nombre}\" se repite en el archivo; se crea igual con el mismo nombre (corregir a mano).";
+                } elseif (isset($existentes[$clave])) {
                     $this->avisos[] = "{$ref}: \"{$nombre}\" ya existe en el sistema (id {$existentes[$clave]}), no se crea.";
                     $saltados++;
 

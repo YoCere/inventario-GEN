@@ -109,13 +109,13 @@ class ImportarProductosJsonTest extends TestCase
         ]);
 
         $this->importar()
-            ->expectsOutputToContain('Billeteras de cuero para mujer - Bs 160')
+            ->expectsOutputToContain('se repite en el archivo')
             ->expectsOutputToContain('sin unidad de medida')
             ->expectsOutputToContain('sin stock mínimo')
             ->assertSuccessful();
 
         $this->assertSame(4, Product::count());
-        $this->assertTrue(Product::where('name', 'Billeteras de cuero para mujer - Bs 160')->exists());
+        $this->assertSame(2, Product::where('name', 'Billeteras de cuero para mujer')->count());
         $this->assertSame(1, (int) Product::where('name', 'Fundas para tambor')->value('min_stock'));
         $this->assertSame('Juego', Product::where('name', 'Juego de jergones')->first()->unit->name);
     }
