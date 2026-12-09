@@ -1035,7 +1035,7 @@ class BotProductHandler
      * Único punto donde el alta se escribe en la base. Lo comparten la
      * confirmación escrita ("sí") y el botón Guardar del resumen.
      */
-    private function crearProducto(string $chatId, TelegramConversation $conversation, array $data): void
+    private function crearProducto(string $chatId, TelegramConversation $conversation, array $data): ?Product
     {
         // Cómo se vende: lo dijo la persona, lo eligió en el paso, o es el valor
         // por defecto configurado. Nunca un id fijo: el id 1 del catálogo que
@@ -1050,7 +1050,7 @@ class BotProductHandler
                 "Agregá al menos una desde el sistema y volvemos a intentar este producto."
             );
 
-            return;
+            return null;
         }
 
         try {
@@ -1089,6 +1089,8 @@ class BotProductHandler
                 "Nombre: {$product->name}\n\n" .
                 "Ya está disponible en tu inventario."
             );
+
+            return $product;
         } catch (\Exception $e) {
             Log::error('Product creation error', ['error' => $e->getMessage()]);
             $this->telegram->sendMessage($chatId, "❌ Error al crear el producto. Intenta de nuevo o /cancelar.");
@@ -1098,6 +1100,8 @@ class BotProductHandler
             if (!empty($data['origen_audio'])) {
                 $this->showReview($chatId, $conversation, $data);
             }
+
+            return null;
         }
     }
 
@@ -1188,7 +1192,15 @@ class BotProductHandler
             '✏️ Editar'  => self::BOTON . 'editar',
         ]);
 
-        $this->telegram->sendMessage($chatId, $message, 'HTML', $keyboard->toArray());
+        $respuesta = $this->telegram->sendMessage($chatId, $message, 'HTML', $keyboard->toArray());
+
+        // Se guarda el id del resumen para poder apagar sus botones si el alta
+        // se guarda por otro camino (dictado seguido) y no quedan botones viejos.
+        $id = $respuesta['result']['message_id'] ?? null;
+        if (is_int($id)) {
+            $data['review_message_id'] = $id;
+            $conversation->update(['data' => $data]);
+        }
     }
 
     /** Un botón por dato corregible, más la vuelta al resumen. */
@@ -1431,10 +1443,19 @@ class BotProductHandler
             return null;
         }
 
-        $antes = Product::count();
-        $this->crearProducto($chatId, $conversation, $data);
+        $producto = $this->crearProducto($chatId, $conversation, $data);
 
-        return Product::count() > $antes ? 'guardado' : 'fallo';
+        // El resumen viejo (y el que se reenvía si el guardado falló) ya no sirve:
+        // sus botones quedarían apuntando a un alta que no existe más.
+        $ids = array_unique(array_filter([
+            $data['review_message_id'] ?? null,
+            $producto ? null : (($conversation->data ?? [])['review_message_id'] ?? null),
+        ]));
+        foreach ($ids as $id) {
+            $this->telegram->editMessageReplyMarkup($chatId, (int) $id, null);
+        }
+
+        return $producto ? 'guardado' : 'fallo';
     }
 
     /** Nombre del alta en curso, para avisar qué se pierde al cancelarla. */

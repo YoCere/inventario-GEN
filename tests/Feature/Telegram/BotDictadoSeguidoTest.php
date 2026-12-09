@@ -32,6 +32,12 @@ class BotDictadoSeguidoTest extends TestCase
     /** @var array<int, string> */
     private array $enviados = [];
 
+    /** @var array<int, array{0:string,1:int,2:?array}> */
+    private array $botonesApagados = [];
+
+    private ?int $idDelResumen = null;
+    private int $ultimoId = 100;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -39,12 +45,20 @@ class BotDictadoSeguidoTest extends TestCase
         $telegram = Mockery::mock(TelegramService::class);
         $telegram->shouldReceive('sendMessage')->andReturnUsing(function (string $chatId, string $text) {
             $this->enviados[] = $text;
+            $id = ++$this->ultimoId;
+            if (str_contains($text, 'Revisá antes de guardar')) {
+                $this->idDelResumen = $id;
+            }
 
-            return [];
+            return ['ok' => true, 'result' => ['message_id' => $id]];
         });
         $telegram->shouldReceive('sendChatAction')->andReturn([]);
         $telegram->shouldReceive('answerCallbackQuery')->andReturn([]);
-        $telegram->shouldReceive('editMessageReplyMarkup')->andReturn([]);
+        $telegram->shouldReceive('editMessageReplyMarkup')->andReturnUsing(function (string $chatId, int $id, ?array $teclado = null) {
+            $this->botonesApagados[] = [$chatId, $id, $teclado];
+
+            return [];
+        });
         $this->app->instance(TelegramService::class, $telegram);
 
         Setting::set('ai_chatbot_enabled', '0');
@@ -123,6 +137,21 @@ class BotDictadoSeguidoTest extends TestCase
         $this->assertTrue(
             collect($this->enviados)->contains(fn ($t) => str_contains($t, 'Error al crear')),
         );
+        $this->assertTrue(
+            collect($this->enviados)->contains(fn ($t) => str_contains($t, 'Mate imperial') && str_contains($t, 'NO se guardó por un error')),
+            'Tiene que decir claro cuál alta no se guardó.'
+        );
+    }
+
+    public function test_al_guardar_el_alta_anterior_se_apagan_los_botones_de_su_resumen(): void
+    {
+        $this->altaHastaRevision('Mate imperial');
+        $idResumen = $this->idDelResumen;
+        $this->assertNotNull($idResumen);
+
+        $this->mandarTexto('crear un producto');
+
+        $this->assertContains([self::CHAT, $idResumen, null], $this->botonesApagados, 'El resumen viejo no puede seguir ofreciendo Guardar.');
     }
 
     private function altaHastaRevision(string $nombre): void

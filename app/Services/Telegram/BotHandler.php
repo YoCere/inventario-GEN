@@ -1552,9 +1552,16 @@ class BotHandler
                 // crearProducto ya avisó "Producto creado" con el nombre.
                 $this->telegram->sendMessage($chatId, "➡️ Sigo con el siguiente.");
             } elseif ($guardado === 'fallo') {
-                // crearProducto ya avisó del error; no inventar otra causa.
+                // crearProducto ya avisó del error; acá se dice cuál alta se perdió.
+                $perdido = $this->productHandler->nombreEnCurso($conv);
                 $conv->delete();
-                $this->telegram->sendMessage($chatId, "➡️ Sigo con el siguiente.");
+                $this->telegram->sendMessage(
+                    $chatId,
+                    ($perdido !== null
+                        ? "⚠️ «{$perdido}» NO se guardó por un error. Volvé a dictarlo."
+                        : '⚠️ El producto anterior NO se guardó por un error. Volvé a dictarlo.')
+                    . ' Sigo con el siguiente.'
+                );
             } else {
                 $perdido = str_starts_with($conv->step, 'nuevo:') ? $this->productHandler->nombreEnCurso($conv) : null;
                 $conv->delete();
