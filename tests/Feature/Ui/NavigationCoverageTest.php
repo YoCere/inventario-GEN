@@ -42,6 +42,8 @@ class NavigationCoverageTest extends TestCase
 
         // --- Detalle / alta que se abre desde su lista ---
         'purchases.create' => 'Alta desde el botón de la lista de Compras.',
+        'products.import' => 'Botón «Importar productos» de la lista de Productos.',
+        'products.import.template' => 'Descarga de la plantilla desde Importar productos.',
         'purchases.show' => 'Detalle desde la lista de Compras.',
         'purchases.edit' => 'Edición desde el detalle de la compra.',
         'sales.show' => 'Detalle desde la lista de Ventas.',
