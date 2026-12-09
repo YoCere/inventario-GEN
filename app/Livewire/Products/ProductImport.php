@@ -103,7 +103,10 @@ class ProductImport extends Component
     public function confirmar(ProductImportService $servicio): void
     {
         $this->autorizar();
-        @set_time_limit(110);
+        // Solo donde PHP impone un tope (web); en CLI/tests es 0 = sin límite y no hay que ponerlo.
+        if ((int) ini_get('max_execution_time') > 0) {
+            @set_time_limit(110);
+        }
         $lock = Cache::lock('import-productos', 120);
         if (! $lock->get()) {
             $this->errores = ['Ya hay una importación en curso.'];
