@@ -1410,6 +1410,40 @@ class BotProductHandler
     }
 
     /**
+     * Guarda el alta que está esperando "Guardar" si no le falta ningún dato.
+     *
+     * Lo usa el ruteo cuando llega otro alta mientras esta está en revisión:
+     * quien dicta audio tras audio no toca Guardar entre uno y otro, y antes el
+     * producto anterior se descartaba en silencio.
+     *
+     * @return string|null el nombre guardado, o null si no había nada listo
+     */
+    public function guardarSiEstaCompleto(string $chatId, TelegramConversation $conversation): ?string
+    {
+        if ($conversation->step !== self::STEP_REVISAR) {
+            return null;
+        }
+
+        $data = $conversation->data ?? [];
+        if ($this->datosFaltantes($data) !== []) {
+            return null;
+        }
+
+        $antes = Product::count();
+        $this->crearProducto($chatId, $conversation, $data);
+
+        return Product::count() > $antes ? (string) ($data['nombre'] ?? 'el producto') : null;
+    }
+
+    /** Nombre del alta en curso, para avisar qué se pierde al cancelarla. */
+    public function nombreEnCurso(TelegramConversation $conversation): ?string
+    {
+        $nombre = trim((string) (($conversation->data ?? [])['nombre'] ?? ''));
+
+        return $nombre !== '' ? $nombre : null;
+    }
+
+    /**
      * Toque de un botón de este flujo. BotHandler ya validó quién lo tocó y
      * que tenga acceso al bot; acá solo importa que el registro siga vivo.
      */
