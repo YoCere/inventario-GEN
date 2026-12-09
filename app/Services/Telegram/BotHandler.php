@@ -1548,8 +1548,13 @@ class BotHandler
                 ? $this->productHandler->guardarSiEstaCompleto($chatId, $conv)
                 : null;
 
-            if ($guardado !== null) {
-                $this->telegram->sendMessage($chatId, "✅ Guardé «{$guardado}». Sigo con el siguiente.");
+            if ($guardado === 'guardado') {
+                // crearProducto ya avisó "Producto creado" con el nombre.
+                $this->telegram->sendMessage($chatId, "➡️ Sigo con el siguiente.");
+            } elseif ($guardado === 'fallo') {
+                // crearProducto ya avisó del error; no inventar otra causa.
+                $conv->delete();
+                $this->telegram->sendMessage($chatId, "➡️ Sigo con el siguiente.");
             } else {
                 $perdido = str_starts_with($conv->step, 'nuevo:') ? $this->productHandler->nombreEnCurso($conv) : null;
                 $conv->delete();

@@ -12,6 +12,7 @@ use App\Models\Unit;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\Messaging\TelegramService;
+use App\Services\ProductService;
 use App\Services\Telegram\BotHandler;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Mockery;
@@ -68,9 +69,13 @@ class BotDictadoSeguidoTest extends TestCase
 
         $this->assertSame(1, Product::count(), 'El producto en revisión no se puede perder.');
         $this->assertSame('Mate imperial', Product::first()->name);
+        $this->assertCount(
+            1,
+            array_filter($this->enviados, fn ($t) => str_contains($t, 'Producto creado') && str_contains($t, 'Mate imperial')),
+            'Un solo mensaje nombra el producto guardado.'
+        );
         $this->assertTrue(
-            collect($this->enviados)->contains(fn ($t) => str_contains($t, 'Guardé') && str_contains($t, 'Mate imperial')),
-            'Tiene que avisar qué guardó.'
+            collect($this->enviados)->contains(fn ($t) => str_contains($t, 'Sigo con el siguiente')),
         );
         $this->assertStringStartsWith('nuevo:', (string) $this->paso(), 'Y seguir con el alta nuevo.');
     }
@@ -96,6 +101,27 @@ class BotDictadoSeguidoTest extends TestCase
         $this->assertTrue(
             collect($this->enviados)->contains(fn ($t) => str_contains($t, 'Termo grande') && str_contains($t, 'no se guardó')),
             'Tiene que decir qué se perdió.'
+        );
+    }
+
+    public function test_si_falla_el_guardado_no_dice_que_faltaban_datos(): void
+    {
+        $this->altaHastaRevision('Mate imperial');
+
+        $roto = Mockery::mock(ProductService::class);
+        $roto->shouldReceive('createProduct')->andThrow(new \Exception('boom'));
+        $this->app->instance(ProductService::class, $roto);
+        $this->app->forgetInstance(BotHandler::class);
+        $this->app->forgetInstance(\App\Services\Telegram\BotProductHandler::class);
+
+        $this->mandarTexto('crear un producto');
+
+        $this->assertSame(0, Product::count());
+        $this->assertFalse(
+            collect($this->enviados)->contains(fn ($t) => str_contains($t, 'le faltaban datos')),
+        );
+        $this->assertTrue(
+            collect($this->enviados)->contains(fn ($t) => str_contains($t, 'Error al crear')),
         );
     }
 

@@ -1416,7 +1416,9 @@ class BotProductHandler
      * quien dicta audio tras audio no toca Guardar entre uno y otro, y antes el
      * producto anterior se descartaba en silencio.
      *
-     * @return string|null el nombre guardado, o null si no había nada listo
+     * @return string|null 'guardado' si se creó, 'fallo' si estaba completo pero
+     *                     el guardado dio error (crearProducto ya avisó), o null si
+     *                     no había nada listo (no estaba en revisión o faltaban datos)
      */
     public function guardarSiEstaCompleto(string $chatId, TelegramConversation $conversation): ?string
     {
@@ -1432,7 +1434,7 @@ class BotProductHandler
         $antes = Product::count();
         $this->crearProducto($chatId, $conversation, $data);
 
-        return Product::count() > $antes ? (string) ($data['nombre'] ?? 'el producto') : null;
+        return Product::count() > $antes ? 'guardado' : 'fallo';
     }
 
     /** Nombre del alta en curso, para avisar qué se pierde al cancelarla. */
