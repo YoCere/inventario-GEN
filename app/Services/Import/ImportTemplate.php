@@ -2,6 +2,7 @@
 
 namespace App\Services\Import;
 
+use Illuminate\Support\Str;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
 
@@ -13,7 +14,8 @@ class ImportTemplate
     /** @return string ruta del archivo temporal */
     public function crear(): string
     {
-        $ruta = tempnam(sys_get_temp_dir(), 'plantilla').'.xlsx';
+        // Nombre propio (no tempnam): tempnam crea un archivo vacío que quedaría huérfano.
+        $ruta = sys_get_temp_dir().DIRECTORY_SEPARATOR.'plantilla-'.Str::uuid().'.xlsx';
         $w = new Writer();
         $w->openToFile($ruta);
         $w->addRow(Row::fromValues(self::ENCABEZADOS));

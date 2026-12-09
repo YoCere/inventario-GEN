@@ -10,6 +10,7 @@ use App\Services\Import\ProductImportService;
 use App\Services\Import\Readers\InventoryJsonReader;
 use App\Services\Import\Readers\SpreadsheetReader;
 use Illuminate\Support\Facades\Cache;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 
@@ -22,11 +23,15 @@ class ProductImport extends Component
     use WithFileUploads;
 
     public $archivo = null;
+    #[Locked]
     public string $nombreArchivo = '';
+    #[Locked]
     public string $paso = 'subir';          // subir | revisar | listo
     public array $filas = [];
     public bool $soloProblemas = false;
+    #[Locked]
     public array $errores = [];             // detalle cuando no se pudo aplicar
+    #[Locked]
     public ?int $loteId = null;
 
     public function mount(): void
@@ -87,6 +92,7 @@ class ProductImport extends Component
 
     public function excluirConErrores(): void
     {
+        $this->autorizar();
         foreach ($this->filas as $i => $f) {
             if ($f['estado'] === ImportRow::ERROR) {
                 $this->filas[$i]['incluir'] = false;
@@ -98,7 +104,7 @@ class ProductImport extends Component
     {
         $this->autorizar();
         @set_time_limit(110);
-        $lock = Cache::lock('import-productos:'.auth()->id(), 120);
+        $lock = Cache::lock('import-productos', 120);
         if (! $lock->get()) {
             $this->errores = ['Ya hay una importación en curso.'];
 
@@ -126,6 +132,12 @@ class ProductImport extends Component
     {
         $this->autorizar();
         $lote = ProductImportBatch::findOrFail($loteId);
+        $lock = Cache::lock('import-productos', 120);
+        if (! $lock->get()) {
+            $this->errores = ['Ya hay una importación en curso.'];
+
+            return;
+        }
         try {
             $avisos = $servicio->undo($lote, auth()->user());
             $this->dispatch('toast', message: 'Importación deshecha.'.($avisos ? ' '.implode(' ', $avisos) : ''), type: 'success');
@@ -141,11 +153,14 @@ class ProductImport extends Component
             report($e);
             $this->errores = ['No se pudo deshacer. No se cambió nada. Detalle: '.$e->getMessage()];
             $this->dispatch('toast', message: 'No se pudo deshacer.', type: 'error');
+        } finally {
+            $lock->release();
         }
     }
 
     public function empezarDeNuevo(): void
     {
+        $this->autorizar();
         $this->reset(['archivo', 'nombreArchivo', 'filas', 'errores', 'loteId', 'soloProblemas']);
         $this->paso = 'subir';
     }
@@ -157,6 +172,7 @@ class ProductImport extends Component
         return view('livewire.products.product-import', [
             'unidades' => Unit::orderBy('name')->get(['id', 'name']),
             'resumen' => $resumen,
+            'paraCrear' => collect($this->filas)->filter(fn ($f) => $f['incluir'] && in_array($f['estado'], [ImportRow::OK, ImportRow::AVISO], true))->count(),
             'hayErroresIncluidos' => collect($this->filas)->contains(fn ($f) => $f['incluir'] && $f['estado'] === ImportRow::ERROR),
             'lotes' => ProductImportBatch::with('user')->latest()->limit(10)->get(),
         ]);

@@ -52,10 +52,13 @@ class ProductImportService
         $aumentados = [];
 
         foreach ($filas as $i => $f) {
-            $f['mensajes'] = [];
-            $f['estado'] = ImportRow::OK;
-            $f['unit_id'] = null;
-            $f['product_id'] = null;
+            // Una fila manipulada desde el navegador (claves faltantes, arrays) no debe reventar.
+            $f = ImportRow::make(is_array($f) ? $f : []);
+            $eraExiste = $f['era_existe'];
+            $f['era_existe'] = false;
+            if ($eraExiste) {
+                $f['incluir'] = true; // la renombraron: si sigue existiendo, abajo se vuelve a excluir
+            }
             $nombre = trim((string) $f['nombre']);
             $clave = $this->normalizar($nombre);
 
@@ -88,6 +91,7 @@ class ProductImportService
             } elseif (isset($existentes[$clave])) {
                 $f['estado'] = ImportRow::EXISTE;
                 $f['incluir'] = false;
+                $f['era_existe'] = true;
                 $f['product_id'] = $existentes[$clave];
                 $f['mensajes'][] = 'Ya existe en el sistema; no se crea.';
                 $filas[$i] = $f;
@@ -322,7 +326,7 @@ class ProductImportService
 
         // Lo que la persona pidió importar, antes de revalidar: si algo ya existe cuando
         // se confirma, se omite (no es error); si no pidió nada, no hay qué hacer.
-        $pedidas = array_filter($filas, fn ($f) => $f['incluir'] || ($f['estado'] ?? null) === ImportRow::EXISTE);
+        $pedidas = array_filter($filas, fn ($f) => ($f['incluir'] ?? false) || ($f['estado'] ?? null) === ImportRow::EXISTE);
         if ($pedidas === []) {
             throw new ImportException('No hay filas para importar.');
         }
@@ -330,6 +334,10 @@ class ProductImportService
         return DB::transaction(function () use ($filas, $user, $origen) {
             $filas = $this->analyze($filas);
             $incluidas = array_values(array_filter($filas, fn ($f) => $f['incluir'] && $f['estado'] !== ImportRow::EXISTE));
+
+            if ($incluidas === []) {
+                throw new ImportException('No hay nada nuevo para importar: todo ya existe o está desmarcado.');
+            }
 
             $errores = array_values(array_filter($incluidas, fn ($f) => $f['estado'] === ImportRow::ERROR));
             if ($errores !== []) {

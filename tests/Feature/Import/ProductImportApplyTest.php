@@ -105,10 +105,15 @@ class ProductImportApplyTest extends TestCase
         $filas = $this->filas([$this->crear('Cinto A')]);   // analizado cuando no existía
         Product::factory()->create(['name' => 'Cinto A']);   // alguien lo creó entre la vista previa y el confirmar
 
-        $batch = $this->svc()->apply($filas, $this->user, 'x');
+        try {
+            $this->svc()->apply($filas, $this->user, 'x');
+            $this->fail('Debía avisar que no hay nada nuevo.');
+        } catch (ImportException $e) {
+            $this->assertStringContainsString('No hay nada nuevo', $e->getMessage());
+        }
 
         $this->assertSame(1, Product::where('name', 'Cinto A')->count(), 'No se duplica.');
-        $this->assertSame(0, $batch->summary['creados']);
+        $this->assertSame(0, ProductImportBatch::count(), 'Sin lote vacío.');
     }
 
     public function test_sin_nada_para_aplicar_avisa(): void

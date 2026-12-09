@@ -28,7 +28,7 @@
         <div class="bg-card rounded-lg border p-4 space-y-3">
             <div class="flex flex-wrap items-center gap-3 text-sm">
                 <span class="font-medium">{{ $nombreArchivo }}</span>
-                <span>✅ {{ ($resumen[ImportRow::OK] ?? 0) + ($resumen[ImportRow::AVISO] ?? 0) }} para crear</span>
+                <span>✅ {{ $paraCrear }} para crear</span>
                 <span>➕ {{ $resumen[ImportRow::AUMENTO] ?? 0 }} aumentos</span>
                 <span>⚠️ {{ $resumen[ImportRow::AVISO] ?? 0 }} con avisos</span>
                 <span class="text-red-600">❌ {{ $resumen[ImportRow::ERROR] ?? 0 }} con errores</span>

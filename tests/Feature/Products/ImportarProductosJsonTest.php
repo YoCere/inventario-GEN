@@ -127,9 +127,10 @@ class ImportarProductosJsonTest extends TestCase
         $this->importar()->assertSuccessful();
 
         $this->escribirJson([$this->fila(1, 'CINTOS  repujados')]);
-        $this->importar()->expectsOutputToContain('Ya existe')->assertSuccessful();
+        $this->importar()->expectsOutputToContain('No hay nada nuevo')->assertSuccessful();
 
         $this->assertSame(1, Product::count());
+        $this->assertSame(1, \App\Models\ProductImportBatch::count());
     }
 
     public function test_aumenta_stock_y_precios_de_producto_existente(): void
@@ -142,7 +143,7 @@ class ImportarProductosJsonTest extends TestCase
             ['nombre' => 'Cintos cincelados', 'incremento_stock' => 60, 'nuevo_precio_compra' => 57, 'nuevo_precio_venta' => null],
         ]);
         $this->importar()
-            ->expectsOutputToContain('Aumento «Cintos cincelados» NO existe')
+            ->expectsOutputToContain('Aumento «Cintos cincelados»: No existe un producto')
             ->assertSuccessful();
 
         $p = Product::with('stocks')->sole();
@@ -170,5 +171,14 @@ class ImportarProductosJsonTest extends TestCase
 
         $this->artisan('productos:importar-json', ['archivo' => $this->archivo, '--usuario' => 'nadie@x.test'])
             ->assertFailed();
+    }
+
+    public function test_aumento_con_error_imprime_el_motivo_real(): void
+    {
+        $this->escribirJson([$this->fila(1, 'Cintos A')]);
+        $this->importar()->assertSuccessful();
+
+        $this->escribirJson([], [['nombre' => 'Cintos A', 'incremento_stock' => 0]]);
+        $this->importar()->expectsOutputToContain('mayor a 0')->assertSuccessful();
     }
 }

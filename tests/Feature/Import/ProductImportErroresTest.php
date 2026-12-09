@@ -45,6 +45,14 @@ class ProductImportErroresTest extends TestCase
         return app(ProductImportService::class)->analyze(array_map(fn ($f) => ImportRow::make($f), $filas));
     }
 
+    private function jsonDe(array $filas): UploadedFile
+    {
+        $nuevos = array_map(fn ($f) => ['nombre' => $f['nombre'], 'categoria' => $f['categoria'], 'precio_compra' => $f['precio_compra'],
+            'precio_venta' => $f['precio_venta'], 'stock' => $f['stock'], 'stock_minimo' => $f['stock_minimo'], 'unidad_medida' => $f['unidad']], $filas);
+
+        return UploadedFile::fake()->createWithContent('inv.json', json_encode(['productos_nuevos' => $nuevos]));
+    }
+
     private function crear(string $nombre, array $extra = []): array
     {
         return array_merge(['nombre' => $nombre, 'categoria' => 'Cintos', 'precio_compra' => 50, 'precio_venta' => 100,
@@ -103,8 +111,8 @@ class ProductImportErroresTest extends TestCase
         $this->mock(ProductService::class, fn ($m) => $m->shouldReceive('createProduct')->andThrow(new \RuntimeException('se cayó la base')));
 
         Livewire::test(ProductImport::class)
-            ->set('filas', $this->analizar([$this->crear('Cinto A')]))
-            ->set('paso', 'revisar')
+            ->set('archivo', $this->jsonDe([$this->crear('Cinto A')]))
+            ->call('analizar')
             ->call('confirmar')
             ->assertSet('paso', 'revisar')
             ->assertSee('No se pudo guardar')
@@ -142,8 +150,8 @@ class ProductImportErroresTest extends TestCase
     public function test_deshacer_el_lote_recien_importado_vuelve_al_paso_subir(): void
     {
         $c = Livewire::test(ProductImport::class)
-            ->set('filas', $this->analizar([$this->crear('Cinto A')]))
-            ->set('paso', 'revisar')
+            ->set('archivo', $this->jsonDe([$this->crear('Cinto A')]))
+            ->call('analizar')
             ->call('confirmar')
             ->assertSet('paso', 'listo');
 

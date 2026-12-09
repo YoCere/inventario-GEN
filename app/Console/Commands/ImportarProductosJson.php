@@ -50,12 +50,19 @@ class ImportarProductosJson extends Command
             foreach ($filas as $i => $f) {
                 if ($f['accion'] === ImportRow::AUMENTAR && $f['estado'] === ImportRow::ERROR) {
                     $filas[$i]['incluir'] = false;
-                    $this->line("  - Aumento «{$f['nombre']}» NO existe en el sistema, no se aplica. Revisar a mano.");
+                    $this->line("  - Aumento «{$f['nombre']}»: ".implode(' ', $f['mensajes']).' No se aplica; revisar a mano.');
                 } else {
                     foreach ($f['mensajes'] as $mensaje) {
                         $this->line('  - '.($f['ref'] ?: $f['nombre']).' «'.$f['nombre'].'»: '.$mensaje);
                     }
                 }
+            }
+
+            if (! collect($filas)->contains(fn ($f) => $f['incluir'] && $f['estado'] !== ImportRow::EXISTE)) {
+                DB::rollBack();
+                $this->info('No hay nada nuevo para importar: todo ya existe o no se puede aplicar.');
+
+                return self::SUCCESS;
             }
 
             $batch = $servicio->apply($filas, $usuario, basename($ruta));
