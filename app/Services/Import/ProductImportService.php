@@ -1,0 +1,516 @@
+<?php
+
+namespace App\Services\Import;
+
+use App\DTOs\ProductData;
+use App\Models\Category;
+use App\Models\Product;
+use App\Models\ProductImportBatch;
+use App\Models\ProductStock;
+use App\Models\Unit;
+use App\Models\User;
+use App\Services\CategoryService;
+use App\Services\ProductService;
+use App\Services\Telegram\UnidadDeVenta;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+/**
+ * Carga masiva de productos: analizar (sin escribir) → aplicar (todo o nada)
+ * → deshacer. Lo usan la pantalla web y el comando productos:importar-json.
+ * Toda alta/edición pasa por ProductService, igual que el formulario.
+ */
+class ProductImportService
+{
+    public const STOCK_MINIMO_POR_DEFECTO = 1;
+    public const MAX_FILAS = 1000;
+    public const MAX_TEXTO = 255;
+    public const MAX_PRECIO = 10_000_000;   // Bs
+    public const MAX_CANTIDAD = 1_000_000;
+
+    /** Búsquedas ya hechas (se vacía en cada analyze): evita miles de consultas iguales. */
+    private array $memo = ['unidad' => [], 'categoria' => [], 'defecto' => false];
+
+    public function __construct(
+        private ProductService $productos,
+        private CategoryService $categorias,
+        private UnidadDeVenta $unidades,
+    ) {}
+
+    /**
+     * Marca cada fila con su estado y mensajes. No escribe nada.
+     *
+     * @param list<array<string,mixed>> $filas salidas de ImportRow::make (o ya analizadas y editadas)
+     * @return list<array<string,mixed>>
+     */
+    public function analyze(array $filas): array
+    {
+        $this->memo = ['unidad' => [], 'categoria' => [], 'defecto' => false];
+        $existentes = $this->nombresExistentes();
+        $variasUbicaciones = $this->productosConVariasUbicaciones();
+        $vistos = [];
+        $aumentados = [];
+
+        foreach ($filas as $i => $f) {
+            // Una fila manipulada desde el navegador (claves faltantes, arrays) no debe reventar.
+            $f = ImportRow::make(is_array($f) ? $f : []);
+            $eraExiste = $f['era_existe'];
+            $f['era_existe'] = false;
+            if ($eraExiste) {
+                $f['incluir'] = true; // la renombraron: si sigue existiendo, abajo se vuelve a excluir
+            }
+            $nombre = trim((string) $f['nombre']);
+            $clave = $this->normalizar($nombre);
+
+            if ($nombre === '') {
+                $filas[$i] = $this->error($f, 'Falta el nombre.');
+
+                continue;
+            }
+            if (mb_strlen($nombre) > self::MAX_TEXTO) {
+                $filas[$i] = $this->error($f, 'El nombre es demasiado largo (máximo '.self::MAX_TEXTO.' caracteres).');
+
+                continue;
+            }
+
+            if ($f['accion'] === ImportRow::AUMENTAR) {
+                $f = $this->analizarAumento($f, $existentes[$clave] ?? null, $variasUbicaciones);
+                if ($f['estado'] === ImportRow::AUMENTO) {
+                    if (isset($aumentados[$f['product_id']])) {
+                        $f = $this->error($f, 'Aumento repetido del mismo producto: sumalos en una sola fila.');
+                    }
+                    $aumentados[$f['product_id'] ?? 0] = true;
+                }
+                $filas[$i] = $f;
+
+                continue;
+            }
+
+            if (isset($vistos[$clave])) {
+                $f['mensajes'][] = "El nombre se repite en el archivo; se crea igual (corregilo después si es otro modelo).";
+            } elseif (isset($existentes[$clave])) {
+                $f['estado'] = ImportRow::EXISTE;
+                $f['incluir'] = false;
+                $f['era_existe'] = true;
+                $f['product_id'] = $existentes[$clave];
+                $f['mensajes'][] = 'Ya existe en el sistema; no se crea.';
+                $filas[$i] = $f;
+
+                continue;
+            }
+            $vistos[$clave] = true;
+
+            $f = $this->validarNumeros($f);
+            $f = $this->resolverUnidad($f);
+            $f = $this->resolverCategoria($f);
+
+            if ($f['estado'] !== ImportRow::ERROR && $f['mensajes'] !== []) {
+                $f['estado'] = ImportRow::AVISO;
+            }
+            $filas[$i] = $f;
+        }
+
+        return array_values($filas);
+    }
+
+    /** "Cíntos  de Cuero" y "cintos de cuero" son el mismo producto. */
+    public function normalizar(string $texto): string
+    {
+        return Str::of($texto)->ascii()->lower()->squish()->toString();
+    }
+
+    /** @return array<string,int> nombre normalizado => id */
+    private function nombresExistentes(): array
+    {
+        $mapa = [];
+        foreach (Product::query()->pluck('name', 'id') as $id => $nombre) {
+            $mapa[$this->normalizar($nombre)] = $id;
+        }
+
+        return $mapa;
+    }
+
+    /** @return array<int,true> ids de productos con stock en más de una ubicación */
+    private function productosConVariasUbicaciones(): array
+    {
+        return ProductStock::query()->select('product_id')->groupBy('product_id')
+            ->havingRaw('count(*) > 1')->pluck('product_id')->mapWithKeys(fn ($id) => [(int) $id => true])->all();
+    }
+
+    private function analizarAumento(array $f, ?int $productId, array $variasUbicaciones = []): array
+    {
+        if ($productId === null) {
+            return $this->error($f, 'No existe un producto con ese nombre para aumentarle stock.');
+        }
+        if (isset($variasUbicaciones[$productId])) {
+            return $this->error($f, 'Tiene stock en varias ubicaciones: sumalo desde Compras o Ubicaciones.');
+        }
+        if (! $this->esEnteroNoNegativo($f['incremento']) || (int) $f['incremento'] === 0) {
+            return $this->error($f, 'El aumento de stock tiene que ser un número entero mayor a 0.');
+        }
+        if ($this->flotante($f['incremento']) > self::MAX_CANTIDAD) {
+            return $this->error($f, 'El aumento de stock es demasiado grande (máximo '.number_format(self::MAX_CANTIDAD, 0, ',', '.').').');
+        }
+        foreach (['precio_compra', 'precio_venta'] as $campo) {
+            if ($f[$campo] !== null && $f[$campo] !== '') {
+                if (! $this->esMontoValido($f[$campo])) {
+                    return $this->error($f, "El {$this->etiqueta($campo)} no es un número válido.");
+                }
+                if ($this->flotante($f[$campo]) > self::MAX_PRECIO) {
+                    return $this->error($f, "El {$this->etiqueta($campo)} es demasiado grande.");
+                }
+            }
+        }
+        $f['product_id'] = $productId;
+        $f['estado'] = ImportRow::AUMENTO;
+
+        return $f;
+    }
+
+    private function validarNumeros(array $f): array
+    {
+        foreach (['precio_compra', 'precio_venta'] as $campo) {
+            if (! $this->esMontoValido($f[$campo])) {
+                return $this->error($f, "Falta o no es válido el {$this->etiqueta($campo)}.");
+            }
+            if ($this->flotante($f[$campo]) > self::MAX_PRECIO) {
+                return $this->error($f, "El {$this->etiqueta($campo)} es demasiado grande (máximo ".number_format(self::MAX_PRECIO, 0, ',', '.').' Bs).');
+            }
+        }
+        if (! $this->esEnteroNoNegativo($f['stock'])) {
+            return $this->error($f, 'El stock tiene que ser un número entero (0 o más).');
+        }
+        if ($this->flotante($f['stock']) > self::MAX_CANTIDAD) {
+            return $this->error($f, 'El stock es demasiado grande (máximo '.number_format(self::MAX_CANTIDAD, 0, ',', '.').').');
+        }
+        if ($f['stock_minimo'] === null || $f['stock_minimo'] === '') {
+            $f['stock_minimo'] = self::STOCK_MINIMO_POR_DEFECTO;
+            $f['mensajes'][] = 'Sin stock mínimo: se usa '.self::STOCK_MINIMO_POR_DEFECTO.'.';
+        } elseif (! $this->esEnteroNoNegativo($f['stock_minimo'])) {
+            return $this->error($f, 'El stock mínimo tiene que ser un número entero.');
+        } elseif ($this->flotante($f['stock_minimo']) > self::MAX_CANTIDAD) {
+            return $this->error($f, 'El stock mínimo es demasiado grande (máximo '.number_format(self::MAX_CANTIDAD, 0, ',', '.').').');
+        } else {
+            $f['stock_minimo'] = (int) $f['stock_minimo'];
+        }
+        if ($this->flotante($f['precio_compra']) > $this->flotante($f['precio_venta'])) {
+            $f['mensajes'][] = 'El precio de compra es mayor que el de venta: revisalo.';
+        }
+
+        return $f;
+    }
+
+    private function resolverUnidad(array $f): array
+    {
+        if ($f['estado'] === ImportRow::ERROR) {
+            return $f;
+        }
+        if ($f['unidad'] === null) {
+            $unidad = $this->unidadPorDefecto();
+            if ($unidad) {
+                $f['mensajes'][] = "Sin unidad: se usa «{$unidad->name}».";
+            }
+        } else {
+            $clave = $this->claveBusqueda($f['unidad']);
+            if (! array_key_exists($clave, $this->memo['unidad'])) {
+                $this->memo['unidad'][$clave] = $this->unidades->buscar($f['unidad']);
+            }
+            $unidad = $this->memo['unidad'][$clave];
+        }
+
+        if (! $unidad) {
+            return $this->error($f, "No hay una unidad «{$f['unidad']}». Creala en Ajustes → Unidades o elegí otra.");
+        }
+        $f['unit_id'] = $unidad->id;
+
+        return $f;
+    }
+
+    private function resolverCategoria(array $f): array
+    {
+        if ($f['estado'] === ImportRow::ERROR) {
+            return $f;
+        }
+        if ($f['categoria'] === '') {
+            return $this->error($f, 'Falta la categoría.');
+        }
+        if (mb_strlen($f['categoria']) > self::MAX_TEXTO) {
+            return $this->error($f, 'La categoría es demasiado larga (máximo '.self::MAX_TEXTO.' caracteres).');
+        }
+        if (! $this->categoriaExistente($f['categoria'])) {
+            $f['mensajes'][] = "Categoría nueva: «{$f['categoria']}».";
+        }
+
+        return $f;
+    }
+
+    private function unidadPorDefecto(): ?Unit
+    {
+        if ($this->memo['defecto'] === false) {
+            $this->memo['defecto'] = $this->unidades->porDefecto();
+        }
+
+        return $this->memo['defecto'];
+    }
+
+    private function categoriaExistente(string $nombre): ?Category
+    {
+        $clave = $this->claveBusqueda($nombre);
+        if (! array_key_exists($clave, $this->memo['categoria'])) {
+            $this->memo['categoria'][$clave] = $this->categorias->findByName($nombre);
+        }
+
+        return $this->memo['categoria'][$clave];
+    }
+
+    private function claveBusqueda(string $texto): string
+    {
+        return mb_strtolower(Str::of($texto)->squish()->toString());
+    }
+
+    private function error(array $f, string $mensaje): array
+    {
+        $f['estado'] = ImportRow::ERROR;
+        $f['mensajes'][] = $mensaje;
+
+        return $f;
+    }
+
+    private function esMontoValido(mixed $v): bool
+    {
+        $v = $this->decimal($v);
+
+        return is_numeric($v) && (float) $v >= 0;
+    }
+
+    /** Excel en español escribe "12,50": coma decimal (si no hay punto) → punto. */
+    private function decimal(mixed $v): mixed
+    {
+        if (is_string($v)) {
+            $v = trim($v);
+            if (str_contains($v, ',') && ! str_contains($v, '.')) {
+                $v = str_replace(',', '.', $v);
+            }
+        }
+
+        return $v;
+    }
+
+    private function flotante(mixed $v): float
+    {
+        return (float) $this->decimal($v);
+    }
+
+    private function esEnteroNoNegativo(mixed $v): bool
+    {
+        return is_numeric($v) && (float) $v >= 0 && floor((float) $v) == (float) $v;
+    }
+
+    private function etiqueta(string $campo): string
+    {
+        return $campo === 'precio_compra' ? 'precio de compra' : 'precio de venta';
+    }
+
+    /**
+     * Aplica las filas incluidas. Todo o nada: vuelve a analizar DENTRO de la
+     * transacción (lo que mostró la vista previa puede haber cambiado) y, si
+     * alguna fila incluida da error, no guarda nada.
+     *
+     * @param list<array<string,mixed>> $filas
+     */
+    public function apply(array $filas, User $user, string $origen): ProductImportBatch
+    {
+        if (count($filas) > self::MAX_FILAS) {
+            throw new ImportException('El archivo tiene más de '.self::MAX_FILAS.' filas. Partilo en varios.');
+        }
+
+        // Lo que la persona pidió importar, antes de revalidar: si algo ya existe cuando
+        // se confirma, se omite (no es error); si no pidió nada, no hay qué hacer.
+        $pedidas = array_filter($filas, fn ($f) => ($f['incluir'] ?? false) || ($f['estado'] ?? null) === ImportRow::EXISTE);
+        if ($pedidas === []) {
+            throw new ImportException('No hay filas para importar.');
+        }
+
+        return DB::transaction(function () use ($filas, $user, $origen) {
+            $filas = $this->analyze($filas);
+            $incluidas = array_values(array_filter($filas, fn ($f) => $f['incluir'] && $f['estado'] !== ImportRow::EXISTE));
+
+            if ($incluidas === []) {
+                throw new ImportException('No hay nada nuevo para importar: todo ya existe o está desmarcado.');
+            }
+
+            $errores = array_values(array_filter($incluidas, fn ($f) => $f['estado'] === ImportRow::ERROR));
+            if ($errores !== []) {
+                throw new ImportException(
+                    'Hay filas con errores. Corregilas o desmarcalas.',
+                    array_map(fn ($f) => trim(($f['ref'] ?: $f['nombre']).': '.implode(' ', $f['mensajes'])), $errores)
+                );
+            }
+            $efectos = ['creados' => [], 'aumentos' => [], 'categorias' => []];
+
+            foreach ($incluidas as $f) {
+                if ($f['accion'] === ImportRow::AUMENTAR) {
+                    $efectos['aumentos'][] = $this->aplicarAumento($f);
+
+                    continue;
+                }
+                $categoria = $this->categoriaExistente($f['categoria']);
+                if ($categoria === null) {
+                    $categoria = $this->categorias->findOrCreateByName($f['categoria']);
+                    $this->memo['categoria'][$this->claveBusqueda($f['categoria'])] = $categoria;
+                    $efectos['categorias'][] = $categoria->id;
+                }
+
+                $producto = $this->productos->createProduct(new ProductData(
+                    category_id: $categoria->id,
+                    unit_id: (int) $f['unit_id'],
+                    sku: null,
+                    name: $f['nombre'],
+                    purchase_price: $this->centavos($f['precio_compra']),
+                    selling_price: $this->centavos($f['precio_venta']),
+                    quantity: (int) $f['stock'],
+                    min_stock: (int) $f['stock_minimo'],
+                    is_active: true,
+                    description: null,
+                    notes: 'Importado'.($f['ref'] !== '' ? " ({$f['ref']})" : '').'.',
+                ));
+                $efectos['creados'][] = ['product_id' => $producto->id, 'quantity' => (int) $f['stock']];
+            }
+
+            return ProductImportBatch::create([
+                'user_id' => $user->id,
+                'source_name' => $origen,
+                'status' => ProductImportBatch::APLICADO,
+                'summary' => [
+                    'creados' => count($efectos['creados']),
+                    'aumentos' => count($efectos['aumentos']),
+                    'categorias_nuevas' => count($efectos['categorias']),
+                    'omitidos' => count($filas) - count($incluidas),
+                ],
+                'effects' => $efectos,
+            ]);
+        });
+    }
+
+    /** Mismo camino que editar el producto en el formulario: stock actual + incremento. */
+    private function aplicarAumento(array $f): array
+    {
+        // lockForUpdate: bajo REPEATABLE READ evita sumar sobre una foto vieja y pisar ventas concurrentes.
+        $p = Product::lockForUpdate()->with('stocks')->findOrFail($f['product_id']);
+        $antes = ['quantity' => (int) $p->quantity, 'purchase_price' => (int) $p->purchase_price, 'selling_price' => (int) $p->selling_price];
+        $despues = [
+            'quantity' => $antes['quantity'] + (int) $f['incremento'],
+            'purchase_price' => $this->tiene($f['precio_compra']) ? $this->centavos($f['precio_compra']) : $antes['purchase_price'],
+            'selling_price' => $this->tiene($f['precio_venta']) ? $this->centavos($f['precio_venta']) : $antes['selling_price'],
+        ];
+        $this->guardarValores($p, $despues);
+
+        return ['product_id' => $p->id, 'antes' => $antes, 'despues' => $despues];
+    }
+
+    /** Cambia stock y precios conservando el resto del producto. */
+    private function guardarValores(Product $p, array $valores): void
+    {
+        $this->productos->updateProduct($p, new ProductData(
+            category_id: (int) $p->category_id,
+            unit_id: (int) $p->unit_id,
+            sku: $p->sku,
+            name: $p->name,
+            purchase_price: $valores['purchase_price'],
+            selling_price: $valores['selling_price'],
+            quantity: $valores['quantity'],
+            min_stock: (int) $p->min_stock,
+            is_active: (bool) $p->is_active,
+            description: $p->description,
+            notes: $p->notes,
+            image_path: $p->image_path,
+            location_id: $p->stocks()->value('location_id'),
+            is_public: (bool) $p->is_public,
+            featured: (bool) $p->featured,
+            sin_code: $p->sin_code,
+        ));
+    }
+
+    private function tiene(mixed $v): bool
+    {
+        return $v !== null && $v !== '';
+    }
+
+    private function centavos(mixed $bs): int
+    {
+        return (int) round($this->flotante($bs) * 100);
+    }
+
+    /**
+     * Deshace un lote, todo o nada. Solo si nada cambió desde que se importó:
+     * productos sin compras/ventas y con el mismo stock; aumentos con el mismo
+     * stock y precios. Devuelve avisos (p. ej. categorías que no se borraron).
+     *
+     * @return list<string>
+     */
+    public function undo(ProductImportBatch $batch, User $user): array
+    {
+        if (! $batch->puedeDeshacerse()) {
+            throw new ImportException('Este lote ya fue deshecho.');
+        }
+
+        return DB::transaction(function () use ($batch, $user) {
+            $batch = ProductImportBatch::lockForUpdate()->findOrFail($batch->id);
+            if (! $batch->puedeDeshacerse()) {
+                throw new ImportException('Este lote ya fue deshecho.');
+            }
+            $efectos = $batch->effects;
+            $bloqueos = [];
+
+            foreach ($efectos['creados'] ?? [] as $c) {
+                $p = Product::lockForUpdate()->find($c['product_id']);
+                if (! $p) {
+                    continue; // ya lo borraron a mano
+                }
+                if ($p->saleItems()->exists() || $p->purchaseItems()->exists()) {
+                    $bloqueos[] = "«{$p->name}» ya tiene ventas o compras.";
+                } elseif ((int) $p->quantity !== (int) $c['quantity']) {
+                    $bloqueos[] = "«{$p->name}» cambió de stock ({$c['quantity']} → {$p->quantity}).";
+                }
+            }
+            foreach ($efectos['aumentos'] ?? [] as $a) {
+                $p = Product::lockForUpdate()->find($a['product_id']);
+                $ahora = $p ? ['quantity' => (int) $p->quantity, 'purchase_price' => (int) $p->purchase_price, 'selling_price' => (int) $p->selling_price] : null;
+                if ($ahora !== $a['despues']) {
+                    $bloqueos[] = '«'.($p->name ?? "#{$a['product_id']}").'» cambió después del aumento.';
+                }
+            }
+            if ($bloqueos !== []) {
+                throw new ImportException('No se puede deshacer: hubo movimientos después de importar.', $bloqueos);
+            }
+
+            foreach ($efectos['creados'] ?? [] as $c) {
+                if ($p = Product::find($c['product_id'])) {
+                    $this->productos->deleteProduct($p);
+                }
+            }
+            foreach ($efectos['aumentos'] ?? [] as $a) {
+                $this->guardarValores(Product::lockForUpdate()->with('stocks')->findOrFail($a['product_id']), $a['antes']);
+            }
+
+            $avisos = [];
+            foreach ($efectos['categorias'] ?? [] as $id) {
+                $cat = Category::find($id);
+                if (! $cat) {
+                    continue;
+                }
+                if ($cat->products()->exists()) {
+                    $avisos[] = "La categoría «{$cat->name}» quedó: tiene otros productos.";
+                } else {
+                    // products.category_id es NOT NULL con FK restrict y los productos
+                    // borrados (soft delete) siguen apuntando a la categoría: no se puede borrar.
+                    $avisos[] = "La categoría «{$cat->name}» quedó vacía; podés borrarla desde Categorías.";
+                }
+            }
+
+            $batch->update(['status' => ProductImportBatch::DESHECHO, 'undone_at' => now(), 'undone_by' => $user->id]);
+
+            return $avisos;
+        });
+    }
+}

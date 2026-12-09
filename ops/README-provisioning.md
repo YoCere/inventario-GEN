@@ -242,6 +242,14 @@ php artisan backup:list       # Healthy en los dos discos (local y off-site)
 Enlace, correo, contraseña (que la cambie al entrar) y los primeros pasos: subir el logo en
 Ajustes → Mi negocio, cargar productos con precio y stock, y si vende por catálogo, activar la tienda.
 
+### Carga inicial de muchos productos
+
+Desde la web: **Productos → Importar productos**. Acepta el Excel de la plantilla (botón «Descargar
+plantilla») o el JSON del inventario por audios. Muestra una vista previa con los errores marcados, se
+corrige en la tabla, se confirma todo-o-nada y cada importación queda en el historial con **Deshacer**
+(mientras esos productos no tengan movimientos). **Ya no hace falta SSH, `docker cp` ni respaldo manual.**
+El comando `php artisan productos:importar-json` queda solo como herramienta de soporte (misma lógica).
+
 ## Errores que cuestan caro
 
 | Error | Consecuencia |

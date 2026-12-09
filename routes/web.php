@@ -54,6 +54,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::view('categories', 'categories.index')->name('categories.index');
         Route::view('units', 'units.index')->name('units.index');
         Route::view('products', 'products.index')->name('products.index');
+        Route::view('products/import', 'products.import')->middleware('can:products.manage')->name('products.import');
+        Route::get('products/import/template', \App\Http\Controllers\ProductImportTemplateController::class)
+            ->middleware('can:products.manage')->name('products.import.template');
         Route::view('products/report', 'products.report')->name('products.report');
         Route::get('products/report/print', [\App\Http\Controllers\ProductReportController::class, 'print'])->name('products.report.print');
         Route::view('warehouses', 'warehouses.index')->name('warehouses.index');

@@ -1541,8 +1541,39 @@ class BotHandler
         }
 
         if ($pideUnAlta || $quiereSalir) {
-            $conv->delete();
-            $this->telegram->sendMessage($chatId, "🔄 Proceso anterior cancelado.");
+            // Dictado seguido: si el alta anterior ya estaba lista, se guarda en
+            // vez de tirarla. Solo cuando lo que llega es OTRA alta: "cancelar
+            // todo" sigue cancelando.
+            $guardado = $pideUnAlta
+                ? $this->productHandler->guardarSiEstaCompleto($chatId, $conv)
+                : null;
+
+            if ($guardado === 'guardado') {
+                // crearProducto ya avisó "Producto creado" con el nombre.
+                $this->telegram->sendMessage($chatId, "➡️ Sigo con el siguiente.");
+            } elseif ($guardado === 'fallo') {
+                // crearProducto ya avisó del error; acá se dice cuál alta se perdió.
+                $perdido = $this->productHandler->nombreEnCurso($conv);
+                $conv->delete();
+                $this->telegram->sendMessage(
+                    $chatId,
+                    ($perdido !== null
+                        ? "⚠️ «{$perdido}» NO se guardó por un error. Volvé a dictarlo."
+                        : '⚠️ El producto anterior NO se guardó por un error. Volvé a dictarlo.')
+                    . ' Sigo con el siguiente.'
+                );
+            } else {
+                $perdido = str_starts_with($conv->step, 'nuevo:') ? $this->productHandler->nombreEnCurso($conv) : null;
+                $conv->delete();
+                $this->telegram->sendMessage(
+                    $chatId,
+                    $perdido !== null
+                        ? "⚠️ «{$perdido}» no se guardó: le faltaban datos. Empiezo el siguiente."
+                        : "🔄 Proceso anterior cancelado."
+                );
+            }
+
+            TelegramConversation::where('chat_id', $chatId)->delete();
 
             if ($pideUnAlta) {
                 $this->startProductCreation($chatId, $text, $intencion['resto']);
