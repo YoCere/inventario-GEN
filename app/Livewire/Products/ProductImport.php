@@ -74,6 +74,7 @@ class ProductImport extends Component
         $this->nombreArchivo = $this->archivo->getClientOriginalName();
         $this->filas = $servicio->analyze($filas);
         $this->errores = [];
+        $this->soloProblemas = count($this->filas) > 200;
         $this->paso = 'revisar';
     }
 
@@ -96,6 +97,7 @@ class ProductImport extends Component
     public function confirmar(ProductImportService $servicio): void
     {
         $this->autorizar();
+        @set_time_limit(110);
         $lock = Cache::lock('import-productos:'.auth()->id(), 120);
         if (! $lock->get()) {
             $this->errores = ['Ya hay una importación en curso.'];

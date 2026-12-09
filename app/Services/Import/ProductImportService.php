@@ -7,6 +7,7 @@ use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductImportBatch;
 use App\Models\ProductStock;
+use App\Models\Unit;
 use App\Models\User;
 use App\Services\CategoryService;
 use App\Services\ProductService;
@@ -27,6 +28,9 @@ class ProductImportService
     public const MAX_PRECIO = 10_000_000;   // Bs
     public const MAX_CANTIDAD = 1_000_000;
 
+    /** Búsquedas ya hechas (se vacía en cada analyze): evita miles de consultas iguales. */
+    private array $memo = ['unidad' => [], 'categoria' => [], 'defecto' => false];
+
     public function __construct(
         private ProductService $productos,
         private CategoryService $categorias,
@@ -41,6 +45,7 @@ class ProductImportService
      */
     public function analyze(array $filas): array
     {
+        $this->memo = ['unidad' => [], 'categoria' => [], 'defecto' => false];
         $existentes = $this->nombresExistentes();
         $variasUbicaciones = $this->productosConVariasUbicaciones();
         $vistos = [];
@@ -197,12 +202,16 @@ class ProductImportService
             return $f;
         }
         if ($f['unidad'] === null) {
-            $unidad = $this->unidades->porDefecto();
+            $unidad = $this->unidadPorDefecto();
             if ($unidad) {
                 $f['mensajes'][] = "Sin unidad: se usa «{$unidad->name}».";
             }
         } else {
-            $unidad = $this->unidades->buscar($f['unidad']);
+            $clave = $this->claveBusqueda($f['unidad']);
+            if (! array_key_exists($clave, $this->memo['unidad'])) {
+                $this->memo['unidad'][$clave] = $this->unidades->buscar($f['unidad']);
+            }
+            $unidad = $this->memo['unidad'][$clave];
         }
 
         if (! $unidad) {
@@ -224,11 +233,35 @@ class ProductImportService
         if (mb_strlen($f['categoria']) > self::MAX_TEXTO) {
             return $this->error($f, 'La categoría es demasiado larga (máximo '.self::MAX_TEXTO.' caracteres).');
         }
-        if (! $this->categorias->findByName($f['categoria'])) {
+        if (! $this->categoriaExistente($f['categoria'])) {
             $f['mensajes'][] = "Categoría nueva: «{$f['categoria']}».";
         }
 
         return $f;
+    }
+
+    private function unidadPorDefecto(): ?Unit
+    {
+        if ($this->memo['defecto'] === false) {
+            $this->memo['defecto'] = $this->unidades->porDefecto();
+        }
+
+        return $this->memo['defecto'];
+    }
+
+    private function categoriaExistente(string $nombre): ?Category
+    {
+        $clave = $this->claveBusqueda($nombre);
+        if (! array_key_exists($clave, $this->memo['categoria'])) {
+            $this->memo['categoria'][$clave] = $this->categorias->findByName($nombre);
+        }
+
+        return $this->memo['categoria'][$clave];
+    }
+
+    private function claveBusqueda(string $texto): string
+    {
+        return mb_strtolower(Str::of($texto)->squish()->toString());
     }
 
     private function error(array $f, string $mensaje): array
@@ -313,9 +346,10 @@ class ProductImportService
 
                     continue;
                 }
-                $categoriaNueva = $this->categorias->findByName($f['categoria']) === null;
-                $categoria = $this->categorias->findOrCreateByName($f['categoria']);
-                if ($categoriaNueva) {
+                $categoria = $this->categoriaExistente($f['categoria']);
+                if ($categoria === null) {
+                    $categoria = $this->categorias->findOrCreateByName($f['categoria']);
+                    $this->memo['categoria'][$this->claveBusqueda($f['categoria'])] = $categoria;
                     $efectos['categorias'][] = $categoria->id;
                 }
 

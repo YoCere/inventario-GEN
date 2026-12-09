@@ -39,6 +39,10 @@
             </div>
 
 
+            @if($soloProblemas && count($filas) > 200)
+                <p class="text-sm text-amber-700">Mostrando solo filas con problemas ({{ count($filas) }} en total).</p>
+            @endif
+
             <div class="overflow-x-auto">
                 <table class="min-w-full text-sm">
                     <thead>

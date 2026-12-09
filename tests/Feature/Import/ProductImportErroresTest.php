@@ -13,6 +13,8 @@ use App\Models\Warehouse;
 use App\Services\Import\ImportRow;
 use App\Services\Import\ProductImportService;
 use App\Services\ProductService;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
@@ -148,5 +150,37 @@ class ProductImportErroresTest extends TestCase
         $c->call('deshacer', ProductImportBatch::sole()->id)
             ->assertSet('paso', 'subir')
             ->assertDontSee('Importación guardada');
+    }
+
+    public function test_analizar_500_filas_no_hace_una_consulta_por_fila(): void
+    {
+        Unit::create(['name' => 'Caja', 'symbol' => 'cj']);
+        $filas = [];
+        for ($i = 1; $i <= 500; $i++) {
+            $filas[] = $this->crear("Producto {$i}", ['categoria' => 'Cat '.($i % 5), 'unidad' => $i % 2 ? 'unidades' : 'caja']);
+        }
+        $filas[] = $this->crear('Sin unidad', ['unidad' => null]);
+        $entrada = array_map(fn ($f) => ImportRow::make($f), $filas);
+
+        DB::enableQueryLog();
+        $salida = app(ProductImportService::class)->analyze($entrada);
+        $consultas = count(DB::getQueryLog());
+
+        $this->assertNotSame(ImportRow::ERROR, $salida[0]["estado"]);
+        // Antes: mas de 1000 consultas (unidad + categoria por fila). Ahora: existentes, ubicaciones,
+        // por defecto, 2 unidades y 5 categorias, cada una con unas pocas. Umbral holgado.
+        $this->assertLessThan(60, $consultas, "Consultas: {$consultas}");
+    }
+
+    public function test_con_mas_de_200_filas_arranca_mostrando_solo_problemas(): void
+    {
+        $filas = array_map(fn ($i) => ['nombre' => "P{$i}", 'categoria' => 'C', 'precio_compra' => 1, 'precio_venta' => 2, 'stock' => 1, 'stock_minimo' => 1], range(1, 201));
+        $json = UploadedFile::fake()->createWithContent('inv.json', json_encode(['productos_nuevos' => $filas]));
+
+        Livewire::test(ProductImport::class)
+            ->set('archivo', $json)
+            ->call('analizar')
+            ->assertSet('soloProblemas', true)
+            ->assertSee('Mostrando solo filas con problemas (201 en total)');
     }
 }
