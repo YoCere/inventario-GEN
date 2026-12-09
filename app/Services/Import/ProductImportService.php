@@ -2,10 +2,14 @@
 
 namespace App\Services\Import;
 
+use App\DTOs\ProductData;
 use App\Models\Product;
+use App\Models\ProductImportBatch;
+use App\Models\User;
 use App\Services\CategoryService;
 use App\Services\ProductService;
 use App\Services\Telegram\UnidadDeVenta;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -200,5 +204,129 @@ class ProductImportService
     private function etiqueta(string $campo): string
     {
         return $campo === 'precio_compra' ? 'precio de compra' : 'precio de venta';
+    }
+
+    /**
+     * Aplica las filas incluidas. Todo o nada: vuelve a analizar DENTRO de la
+     * transacción (lo que mostró la vista previa puede haber cambiado) y, si
+     * alguna fila incluida da error, no guarda nada.
+     *
+     * @param list<array<string,mixed>> $filas
+     */
+    public function apply(array $filas, User $user, string $origen): ProductImportBatch
+    {
+        if (count($filas) > self::MAX_FILAS) {
+            throw new ImportException('El archivo tiene más de '.self::MAX_FILAS.' filas. Partilo en varios.');
+        }
+
+        // Lo que la persona pidió importar, antes de revalidar: si algo ya existe cuando
+        // se confirma, se omite (no es error); si no pidió nada, no hay qué hacer.
+        $pedidas = array_filter($filas, fn ($f) => $f['incluir'] || ($f['estado'] ?? null) === ImportRow::EXISTE);
+        if ($pedidas === []) {
+            throw new ImportException('No hay filas para importar.');
+        }
+
+        return DB::transaction(function () use ($filas, $user, $origen) {
+            $filas = $this->analyze($filas);
+            $incluidas = array_values(array_filter($filas, fn ($f) => $f['incluir'] && $f['estado'] !== ImportRow::EXISTE));
+
+            $errores = array_values(array_filter($incluidas, fn ($f) => $f['estado'] === ImportRow::ERROR));
+            if ($errores !== []) {
+                throw new ImportException(
+                    'Hay filas con errores. Corregilas o desmarcalas.',
+                    array_map(fn ($f) => trim(($f['ref'] ?: $f['nombre']).': '.implode(' ', $f['mensajes'])), $errores)
+                );
+            }
+            $efectos = ['creados' => [], 'aumentos' => [], 'categorias' => []];
+
+            foreach ($incluidas as $f) {
+                if ($f['accion'] === ImportRow::AUMENTAR) {
+                    $efectos['aumentos'][] = $this->aplicarAumento($f);
+
+                    continue;
+                }
+                $categoriaNueva = $this->categorias->findByName($f['categoria']) === null;
+                $categoria = $this->categorias->findOrCreateByName($f['categoria']);
+                if ($categoriaNueva) {
+                    $efectos['categorias'][] = $categoria->id;
+                }
+
+                $producto = $this->productos->createProduct(new ProductData(
+                    category_id: $categoria->id,
+                    unit_id: (int) $f['unit_id'],
+                    sku: null,
+                    name: $f['nombre'],
+                    purchase_price: $this->centavos($f['precio_compra']),
+                    selling_price: $this->centavos($f['precio_venta']),
+                    quantity: (int) $f['stock'],
+                    min_stock: (int) $f['stock_minimo'],
+                    is_active: true,
+                    description: null,
+                    notes: 'Importado'.($f['ref'] !== '' ? " ({$f['ref']})" : '').'.',
+                ));
+                $efectos['creados'][] = ['product_id' => $producto->id, 'quantity' => (int) $f['stock']];
+            }
+
+            return ProductImportBatch::create([
+                'user_id' => $user->id,
+                'source_name' => $origen,
+                'status' => ProductImportBatch::APLICADO,
+                'summary' => [
+                    'creados' => count($efectos['creados']),
+                    'aumentos' => count($efectos['aumentos']),
+                    'categorias_nuevas' => count($efectos['categorias']),
+                    'omitidos' => count($filas) - count($incluidas),
+                ],
+                'effects' => $efectos,
+            ]);
+        });
+    }
+
+    /** Mismo camino que editar el producto en el formulario: stock actual + incremento. */
+    private function aplicarAumento(array $f): array
+    {
+        $p = Product::with('stocks')->findOrFail($f['product_id']);
+        $antes = ['quantity' => (int) $p->quantity, 'purchase_price' => (int) $p->purchase_price, 'selling_price' => (int) $p->selling_price];
+        $despues = [
+            'quantity' => $antes['quantity'] + (int) $f['incremento'],
+            'purchase_price' => $this->tiene($f['precio_compra']) ? $this->centavos($f['precio_compra']) : $antes['purchase_price'],
+            'selling_price' => $this->tiene($f['precio_venta']) ? $this->centavos($f['precio_venta']) : $antes['selling_price'],
+        ];
+        $this->guardarValores($p, $despues);
+
+        return ['product_id' => $p->id, 'antes' => $antes, 'despues' => $despues];
+    }
+
+    /** Cambia stock y precios conservando el resto del producto. */
+    private function guardarValores(Product $p, array $valores): void
+    {
+        $this->productos->updateProduct($p, new ProductData(
+            category_id: (int) $p->category_id,
+            unit_id: (int) $p->unit_id,
+            sku: $p->sku,
+            name: $p->name,
+            purchase_price: $valores['purchase_price'],
+            selling_price: $valores['selling_price'],
+            quantity: $valores['quantity'],
+            min_stock: (int) $p->min_stock,
+            is_active: (bool) $p->is_active,
+            description: $p->description,
+            notes: $p->notes,
+            image_path: $p->image_path,
+            location_id: $p->stocks()->value('location_id'),
+            is_public: (bool) $p->is_public,
+            featured: (bool) $p->featured,
+            sin_code: $p->sin_code,
+        ));
+    }
+
+    private function tiene(mixed $v): bool
+    {
+        return $v !== null && $v !== '';
+    }
+
+    private function centavos(mixed $bs): int
+    {
+        return (int) round(((float) $bs) * 100);
     }
 }

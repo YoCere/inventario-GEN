@@ -70,6 +70,7 @@ class ImportarProductosJsonTest extends TestCase
 
         $this->assertSame(0, Product::count());
         $this->assertSame(0, Category::count());
+        $this->assertSame(0, \App\Models\ProductImportBatch::count(), 'La simulación tampoco deja el lote.');
     }
 
     public function test_crea_producto_completo_con_stock_en_ubicacion_y_precios_en_centavos(): void
@@ -110,8 +111,8 @@ class ImportarProductosJsonTest extends TestCase
 
         $this->importar()
             ->expectsOutputToContain('se repite en el archivo')
-            ->expectsOutputToContain('sin unidad de medida')
-            ->expectsOutputToContain('sin stock mínimo')
+            ->expectsOutputToContain('Sin unidad')
+            ->expectsOutputToContain('Sin stock mínimo')
             ->assertSuccessful();
 
         $this->assertSame(4, Product::count());
@@ -126,7 +127,7 @@ class ImportarProductosJsonTest extends TestCase
         $this->importar()->assertSuccessful();
 
         $this->escribirJson([$this->fila(1, 'CINTOS  repujados')]);
-        $this->importar()->expectsOutputToContain('ya existe')->assertSuccessful();
+        $this->importar()->expectsOutputToContain('Ya existe')->assertSuccessful();
 
         $this->assertSame(1, Product::count());
     }
@@ -141,7 +142,7 @@ class ImportarProductosJsonTest extends TestCase
             ['nombre' => 'Cintos cincelados', 'incremento_stock' => 60, 'nuevo_precio_compra' => 57, 'nuevo_precio_venta' => null],
         ]);
         $this->importar()
-            ->expectsOutputToContain('"Cintos cincelados" NO existe')
+            ->expectsOutputToContain('Aumento «Cintos cincelados» NO existe')
             ->assertSuccessful();
 
         $p = Product::with('stocks')->sole();
