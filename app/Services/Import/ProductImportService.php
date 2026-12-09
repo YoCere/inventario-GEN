@@ -3,6 +3,7 @@
 namespace App\Services\Import;
 
 use App\DTOs\ProductData;
+use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductImportBatch;
 use App\Models\User;
@@ -328,5 +329,78 @@ class ProductImportService
     private function centavos(mixed $bs): int
     {
         return (int) round(((float) $bs) * 100);
+    }
+
+    /**
+     * Deshace un lote, todo o nada. Solo si nada cambió desde que se importó:
+     * productos sin compras/ventas y con el mismo stock; aumentos con el mismo
+     * stock y precios. Devuelve avisos (p. ej. categorías que no se borraron).
+     *
+     * @return list<string>
+     */
+    public function undo(ProductImportBatch $batch, User $user): array
+    {
+        if (! $batch->puedeDeshacerse()) {
+            throw new ImportException('Este lote ya fue deshecho.');
+        }
+
+        return DB::transaction(function () use ($batch, $user) {
+            $batch = ProductImportBatch::lockForUpdate()->findOrFail($batch->id);
+            if (! $batch->puedeDeshacerse()) {
+                throw new ImportException('Este lote ya fue deshecho.');
+            }
+            $efectos = $batch->effects;
+            $bloqueos = [];
+
+            foreach ($efectos['creados'] ?? [] as $c) {
+                $p = Product::find($c['product_id']);
+                if (! $p) {
+                    continue; // ya lo borraron a mano
+                }
+                if ($p->saleItems()->exists() || $p->purchaseItems()->exists()) {
+                    $bloqueos[] = "«{$p->name}» ya tiene ventas o compras.";
+                } elseif ((int) $p->quantity !== (int) $c['quantity']) {
+                    $bloqueos[] = "«{$p->name}» cambió de stock ({$c['quantity']} → {$p->quantity}).";
+                }
+            }
+            foreach ($efectos['aumentos'] ?? [] as $a) {
+                $p = Product::find($a['product_id']);
+                $ahora = $p ? ['quantity' => (int) $p->quantity, 'purchase_price' => (int) $p->purchase_price, 'selling_price' => (int) $p->selling_price] : null;
+                if ($ahora !== $a['despues']) {
+                    $bloqueos[] = '«'.($p->name ?? "#{$a['product_id']}").'» cambió después del aumento.';
+                }
+            }
+            if ($bloqueos !== []) {
+                throw new ImportException('No se puede deshacer: hubo movimientos después de importar.', $bloqueos);
+            }
+
+            foreach ($efectos['creados'] ?? [] as $c) {
+                if ($p = Product::find($c['product_id'])) {
+                    $this->productos->deleteProduct($p);
+                }
+            }
+            foreach ($efectos['aumentos'] ?? [] as $a) {
+                $this->guardarValores(Product::with('stocks')->findOrFail($a['product_id']), $a['antes']);
+            }
+
+            $avisos = [];
+            foreach ($efectos['categorias'] ?? [] as $id) {
+                $cat = Category::find($id);
+                if (! $cat) {
+                    continue;
+                }
+                if ($cat->products()->exists()) {
+                    $avisos[] = "La categoría «{$cat->name}» quedó: tiene otros productos.";
+                } else {
+                    // products.category_id es NOT NULL con FK restrict y los productos
+                    // borrados (soft delete) siguen apuntando a la categoría: no se puede borrar.
+                    $avisos[] = "La categoría «{$cat->name}» quedó vacía; podés borrarla desde Categorías.";
+                }
+            }
+
+            $batch->update(['status' => ProductImportBatch::DESHECHO, 'undone_at' => now(), 'undone_by' => $user->id]);
+
+            return $avisos;
+        });
     }
 }
