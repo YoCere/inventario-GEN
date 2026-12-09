@@ -44,6 +44,7 @@ class ProductImportService
         $existentes = $this->nombresExistentes();
         $variasUbicaciones = $this->productosConVariasUbicaciones();
         $vistos = [];
+        $aumentados = [];
 
         foreach ($filas as $i => $f) {
             $f['mensajes'] = [];
@@ -65,7 +66,14 @@ class ProductImportService
             }
 
             if ($f['accion'] === ImportRow::AUMENTAR) {
-                $filas[$i] = $this->analizarAumento($f, $existentes[$clave] ?? null, $variasUbicaciones);
+                $f = $this->analizarAumento($f, $existentes[$clave] ?? null, $variasUbicaciones);
+                if ($f['estado'] === ImportRow::AUMENTO) {
+                    if (isset($aumentados[$f['product_id']])) {
+                        $f = $this->error($f, 'Aumento repetido del mismo producto: sumalos en una sola fila.');
+                    }
+                    $aumentados[$f['product_id'] ?? 0] = true;
+                }
+                $filas[$i] = $f;
 
                 continue;
             }
@@ -131,7 +139,7 @@ class ProductImportService
         if (! $this->esEnteroNoNegativo($f['incremento']) || (int) $f['incremento'] === 0) {
             return $this->error($f, 'El aumento de stock tiene que ser un número entero mayor a 0.');
         }
-        if ((float) $f['incremento'] > self::MAX_CANTIDAD) {
+        if ($this->flotante($f['incremento']) > self::MAX_CANTIDAD) {
             return $this->error($f, 'El aumento de stock es demasiado grande (máximo '.number_format(self::MAX_CANTIDAD, 0, ',', '.').').');
         }
         foreach (['precio_compra', 'precio_venta'] as $campo) {
@@ -139,7 +147,7 @@ class ProductImportService
                 if (! $this->esMontoValido($f[$campo])) {
                     return $this->error($f, "El {$this->etiqueta($campo)} no es un número válido.");
                 }
-                if ((float) $f[$campo] > self::MAX_PRECIO) {
+                if ($this->flotante($f[$campo]) > self::MAX_PRECIO) {
                     return $this->error($f, "El {$this->etiqueta($campo)} es demasiado grande.");
                 }
             }
@@ -156,14 +164,14 @@ class ProductImportService
             if (! $this->esMontoValido($f[$campo])) {
                 return $this->error($f, "Falta o no es válido el {$this->etiqueta($campo)}.");
             }
-            if ((float) $f[$campo] > self::MAX_PRECIO) {
+            if ($this->flotante($f[$campo]) > self::MAX_PRECIO) {
                 return $this->error($f, "El {$this->etiqueta($campo)} es demasiado grande (máximo ".number_format(self::MAX_PRECIO, 0, ',', '.').' Bs).');
             }
         }
         if (! $this->esEnteroNoNegativo($f['stock'])) {
             return $this->error($f, 'El stock tiene que ser un número entero (0 o más).');
         }
-        if ((float) $f['stock'] > self::MAX_CANTIDAD) {
+        if ($this->flotante($f['stock']) > self::MAX_CANTIDAD) {
             return $this->error($f, 'El stock es demasiado grande (máximo '.number_format(self::MAX_CANTIDAD, 0, ',', '.').').');
         }
         if ($f['stock_minimo'] === null || $f['stock_minimo'] === '') {
@@ -171,12 +179,12 @@ class ProductImportService
             $f['mensajes'][] = 'Sin stock mínimo: se usa '.self::STOCK_MINIMO_POR_DEFECTO.'.';
         } elseif (! $this->esEnteroNoNegativo($f['stock_minimo'])) {
             return $this->error($f, 'El stock mínimo tiene que ser un número entero.');
-        } elseif ((float) $f['stock_minimo'] > self::MAX_CANTIDAD) {
+        } elseif ($this->flotante($f['stock_minimo']) > self::MAX_CANTIDAD) {
             return $this->error($f, 'El stock mínimo es demasiado grande (máximo '.number_format(self::MAX_CANTIDAD, 0, ',', '.').').');
         } else {
             $f['stock_minimo'] = (int) $f['stock_minimo'];
         }
-        if ((float) $f['precio_compra'] > (float) $f['precio_venta']) {
+        if ($this->flotante($f['precio_compra']) > $this->flotante($f['precio_venta'])) {
             $f['mensajes'][] = 'El precio de compra es mayor que el de venta: revisalo.';
         }
 
@@ -233,7 +241,27 @@ class ProductImportService
 
     private function esMontoValido(mixed $v): bool
     {
+        $v = $this->decimal($v);
+
         return is_numeric($v) && (float) $v >= 0;
+    }
+
+    /** Excel en español escribe "12,50": coma decimal (si no hay punto) → punto. */
+    private function decimal(mixed $v): mixed
+    {
+        if (is_string($v)) {
+            $v = trim($v);
+            if (str_contains($v, ',') && ! str_contains($v, '.')) {
+                $v = str_replace(',', '.', $v);
+            }
+        }
+
+        return $v;
+    }
+
+    private function flotante(mixed $v): float
+    {
+        return (float) $this->decimal($v);
     }
 
     private function esEnteroNoNegativo(mixed $v): bool
@@ -368,7 +396,7 @@ class ProductImportService
 
     private function centavos(mixed $bs): int
     {
-        return (int) round(((float) $bs) * 100);
+        return (int) round($this->flotante($bs) * 100);
     }
 
     /**

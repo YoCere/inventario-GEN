@@ -11,7 +11,7 @@
         <div class="bg-card rounded-lg border p-6 space-y-4">
             <p class="text-sm text-muted-foreground">
                 Subí un <b>Excel (.xlsx)</b>, <b>CSV</b> o el <b>JSON del inventario por audios</b>.
-                Nada se guarda hasta que revises y confirmes.
+                <b>Recomendado: Excel (.xlsx) con la plantilla.</b> Nada se guarda hasta que revises y confirmes.
             </p>
             <a href="{{ route('products.import.template') }}" class="text-sm underline">Descargar plantilla de Excel</a>
             <input type="file" wire:model="archivo" accept=".xlsx,.csv,.json,.txt" class="block w-full text-sm">

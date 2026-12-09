@@ -135,4 +135,34 @@ class ProductImportApplyTest extends TestCase
         $this->assertSame(30, (int) Product::sole()->quantity);
         $this->assertSame(30, (int) Product::sole()->stocks()->sum('quantity'));
     }
+
+    public function test_csv_con_coma_decimal_guarda_los_centavos_correctos(): void
+    {
+        $ruta = tempnam(sys_get_temp_dir(), 'imp').'.csv';
+        file_put_contents($ruta, "Nombre;Categoria;Precio Compra;Precio Venta;Stock;Unidad
+Cinto;Cintos;8,50;12,50;4;unidades
+");
+        $filas = $this->svc()->analyze(app(\App\Services\Import\Readers\SpreadsheetReader::class)->read($ruta));
+
+        $this->assertSame(ImportRow::AVISO, $filas[0]['estado'], 'Sin stock mínimo: aviso, no error.');
+        $this->svc()->apply($filas, $this->user, 'x.csv');
+
+        $p = Product::sole();
+        $this->assertSame(1250, (int) $p->selling_price);
+        $this->assertSame(850, (int) $p->purchase_price);
+    }
+
+    public function test_dos_aumentos_del_mismo_producto_el_segundo_es_error(): void
+    {
+        $this->svc()->apply($this->filas([$this->crear('Cinto A')]), $this->user, 'a');
+
+        $filas = $this->filas([
+            ['accion' => ImportRow::AUMENTAR, 'nombre' => 'Cinto A', 'incremento' => 5],
+            ['accion' => ImportRow::AUMENTAR, 'nombre' => 'cinto a', 'incremento' => 7],
+        ]);
+
+        $this->assertSame(ImportRow::AUMENTO, $filas[0]['estado']);
+        $this->assertSame(ImportRow::ERROR, $filas[1]['estado']);
+        $this->assertStringContainsString('Aumento repetido', implode(' ', $filas[1]['mensajes']));
+    }
 }

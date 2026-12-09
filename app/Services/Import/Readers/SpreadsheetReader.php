@@ -4,7 +4,9 @@ namespace App\Services\Import\Readers;
 
 use App\Services\Import\ImportException;
 use App\Services\Import\ImportRow;
+use App\Services\Import\ProductImportService;
 use Illuminate\Support\Str;
+use OpenSpout\Reader\CSV\Options as CsvOptions;
 use OpenSpout\Reader\CSV\Reader as CsvReader;
 use OpenSpout\Reader\XLSX\Reader as XlsxReader;
 
@@ -28,7 +30,14 @@ class SpreadsheetReader
     public function read(string $ruta, ?string $extension = null): array
     {
         $extension = strtolower($extension ?? pathinfo($ruta, PATHINFO_EXTENSION));
-        $reader = $extension === 'xlsx' ? new XlsxReader() : new CsvReader();
+        $temporal = null;
+        if ($extension === 'xlsx') {
+            $reader = new XlsxReader();
+        } else {
+            [$opciones, $temporal] = $this->opcionesCsv($ruta);
+            $reader = new CsvReader($opciones);
+            $ruta = $temporal ?? $ruta;
+        }
         $reader->open($ruta);
 
         $mapa = null;
@@ -36,7 +45,11 @@ class SpreadsheetReader
         try {
             foreach ($reader->getSheetIterator() as $hoja) {
                 foreach ($hoja->getRowIterator() as $n => $row) {
-                    $valores = array_map(fn ($v) => is_string($v) ? trim($v) : $v, $row->toArray());
+                    $valores = array_map(fn ($v) => match (true) {
+                        is_string($v) => trim($v),
+                        $v instanceof \DateTimeInterface => $v->format('Y-m-d'),
+                        default => $v,
+                    }, $row->toArray());
                     if ($mapa === null) {
                         $mapa = $this->mapear($valores);
 
@@ -52,14 +65,45 @@ class SpreadsheetReader
                     $datos['accion'] = Str::of((string) ($datos['accion'] ?? ''))->ascii()->lower()->startsWith('aument')
                         ? ImportRow::AUMENTAR : ImportRow::CREAR;
                     $filas[] = ImportRow::make($datos);
+                    if (count($filas) > ProductImportService::MAX_FILAS) {
+                        throw new ImportException('El archivo tiene más de '.ProductImportService::MAX_FILAS.' filas. Partilo en varios.');
+                    }
                 }
                 break; // solo la primera hoja
             }
         } finally {
             $reader->close();
+            if ($temporal !== null) {
+                @unlink($temporal);
+            }
         }
 
         return $filas;
+    }
+
+    /**
+     * Excel en español guarda CSV con «;» y en Windows-1252: detecta ambos.
+     *
+     * @return array{0: CsvOptions, 1: ?string} opciones y, si hubo que reconvertir, ruta del UTF-8 temporal
+     */
+    private function opcionesCsv(string $ruta): array
+    {
+        $opciones = new CsvOptions();
+        $contenido = (string) file_get_contents($ruta);
+        $temporal = null;
+
+        if (! mb_check_encoding($contenido, 'UTF-8')) {
+            $contenido = mb_convert_encoding($contenido, 'UTF-8', 'Windows-1252');
+            $temporal = tempnam(sys_get_temp_dir(), 'imp');
+            file_put_contents($temporal, $contenido);
+        }
+
+        $primera = strtok($contenido, chr(10)) ?: '';
+        if (substr_count($primera, ';') > substr_count($primera, ',')) {
+            $opciones->FIELD_DELIMITER = ';';
+        }
+
+        return [$opciones, $temporal];
     }
 
     /** @return array<int,string> índice de columna => campo */

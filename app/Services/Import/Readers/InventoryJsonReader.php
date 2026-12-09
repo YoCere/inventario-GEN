@@ -4,6 +4,7 @@ namespace App\Services\Import\Readers;
 
 use App\Services\Import\ImportException;
 use App\Services\Import\ImportRow;
+use App\Services\Import\ProductImportService;
 
 /**
  * JSON que sale de transcribir audios de inventario:
@@ -20,6 +21,12 @@ class InventoryJsonReader
         $datos = json_decode((string) file_get_contents($ruta), true);
         if (! is_array($datos) || (! isset($datos['productos_nuevos']) && ! isset($datos['actualizaciones_productos_existentes']))) {
             throw new ImportException('El JSON no tiene el formato esperado (productos_nuevos / actualizaciones_productos_existentes).');
+        }
+
+        $total = (is_array($datos['productos_nuevos'] ?? null) ? count($datos['productos_nuevos']) : 0)
+            + (is_array($datos['actualizaciones_productos_existentes'] ?? null) ? count($datos['actualizaciones_productos_existentes']) : 0);
+        if ($total > ProductImportService::MAX_FILAS) {
+            throw new ImportException('El archivo tiene más de '.ProductImportService::MAX_FILAS.' filas. Partilo en varios.');
         }
 
         $filas = [];

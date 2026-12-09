@@ -58,4 +58,50 @@ class SpreadsheetReaderTest extends TestCase
         $this->assertSame(ImportRow::AUMENTAR, $filas[1]['accion']);
         $this->assertSame('60', (string) $filas[1]['incremento']);
     }
+
+    public function test_csv_de_excel_con_punto_y_coma_y_coma_decimal(): void
+    {
+        $ruta = $this->csv("Nombre;Categoria;Precio Compra;Precio Venta;Stock
+Cinto;Cintos;8,50;12,50;4
+");
+
+        [$f] = app(SpreadsheetReader::class)->read($ruta);
+
+        $this->assertSame('Cinto', $f['nombre']);
+        $this->assertSame('12,50', (string) $f['precio_venta']);
+        $this->assertSame('4', (string) $f['stock']);
+    }
+
+    public function test_csv_en_windows_1252_se_lee_con_sus_tildes(): void
+    {
+        $ruta = $this->csv(mb_convert_encoding("Nombre;Categoría
+Cañón;Cañonería
+", 'Windows-1252', 'UTF-8'));
+
+        [$f] = app(SpreadsheetReader::class)->read($ruta);
+
+        $this->assertSame('Cañón', $f['nombre']);
+        $this->assertSame('Cañonería', $f['categoria']);
+    }
+
+    public function test_corta_apenas_pasa_el_maximo_de_filas(): void
+    {
+        $contenido = "nombre,categoria
+".implode("
+", array_map(fn ($i) => "P{$i},C", range(1, 1001)))."
+";
+
+        $this->expectException(ImportException::class);
+        $this->expectExceptionMessage('más de 1000 filas');
+        app(SpreadsheetReader::class)->read($this->csv($contenido));
+    }
+
+    public function test_json_con_mas_del_maximo_de_filas_es_error(): void
+    {
+        $ruta = tempnam(sys_get_temp_dir(), 'imp').'.json';
+        file_put_contents($ruta, json_encode(['productos_nuevos' => array_fill(0, 1001, ['nombre' => 'x'])]));
+
+        $this->expectException(ImportException::class);
+        app(\App\Services\Import\Readers\InventoryJsonReader::class)->read($ruta);
+    }
 }
