@@ -286,7 +286,8 @@ class ProductImportService
     /** Mismo camino que editar el producto en el formulario: stock actual + incremento. */
     private function aplicarAumento(array $f): array
     {
-        $p = Product::with('stocks')->findOrFail($f['product_id']);
+        // lockForUpdate: bajo REPEATABLE READ evita sumar sobre una foto vieja y pisar ventas concurrentes.
+        $p = Product::lockForUpdate()->with('stocks')->findOrFail($f['product_id']);
         $antes = ['quantity' => (int) $p->quantity, 'purchase_price' => (int) $p->purchase_price, 'selling_price' => (int) $p->selling_price];
         $despues = [
             'quantity' => $antes['quantity'] + (int) $f['incremento'],
@@ -353,7 +354,7 @@ class ProductImportService
             $bloqueos = [];
 
             foreach ($efectos['creados'] ?? [] as $c) {
-                $p = Product::find($c['product_id']);
+                $p = Product::lockForUpdate()->find($c['product_id']);
                 if (! $p) {
                     continue; // ya lo borraron a mano
                 }
@@ -364,7 +365,7 @@ class ProductImportService
                 }
             }
             foreach ($efectos['aumentos'] ?? [] as $a) {
-                $p = Product::find($a['product_id']);
+                $p = Product::lockForUpdate()->find($a['product_id']);
                 $ahora = $p ? ['quantity' => (int) $p->quantity, 'purchase_price' => (int) $p->purchase_price, 'selling_price' => (int) $p->selling_price] : null;
                 if ($ahora !== $a['despues']) {
                     $bloqueos[] = '«'.($p->name ?? "#{$a['product_id']}").'» cambió después del aumento.';
@@ -380,7 +381,7 @@ class ProductImportService
                 }
             }
             foreach ($efectos['aumentos'] ?? [] as $a) {
-                $this->guardarValores(Product::with('stocks')->findOrFail($a['product_id']), $a['antes']);
+                $this->guardarValores(Product::lockForUpdate()->with('stocks')->findOrFail($a['product_id']), $a['antes']);
             }
 
             $avisos = [];

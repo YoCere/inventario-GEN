@@ -119,4 +119,20 @@ class ProductImportApplyTest extends TestCase
 
         $this->svc()->apply($filas, $this->user, 'x');
     }
+
+    public function test_aumento_suma_sobre_la_cantidad_actual_aunque_cambie_tras_analizar(): void
+    {
+        $this->svc()->apply($this->filas([$this->crear('Cinto A', ['stock' => 27])]), $this->user, 'a');
+        $filas = $this->filas([['accion' => ImportRow::AUMENTAR, 'nombre' => 'Cinto A', 'incremento' => 10]]);
+
+        // Una venta concurrente baja el stock entre la vista previa y el confirmar.
+        $p = Product::sole();
+        $p->update(['quantity' => 20]);
+        $p->stocks()->update(['quantity' => 20]);
+
+        $this->svc()->apply($filas, $this->user, 'b');
+
+        $this->assertSame(30, (int) Product::sole()->quantity);
+        $this->assertSame(30, (int) Product::sole()->stocks()->sum('quantity'));
+    }
 }
