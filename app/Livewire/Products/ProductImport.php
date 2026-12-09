@@ -1,0 +1,154 @@
+<?php
+
+namespace App\Livewire\Products;
+
+use App\Models\ProductImportBatch;
+use App\Models\Unit;
+use App\Services\Import\ImportException;
+use App\Services\Import\ImportRow;
+use App\Services\Import\ProductImportService;
+use App\Services\Import\Readers\InventoryJsonReader;
+use App\Services\Import\Readers\SpreadsheetReader;
+use Illuminate\Support\Facades\Cache;
+use Livewire\Component;
+use Livewire\WithFileUploads;
+
+/**
+ * Productos → Importar. Subir (JSON de audios, Excel o CSV) → revisar en una
+ * tabla con los problemas marcados → confirmar (todo o nada) → deshacer.
+ */
+class ProductImport extends Component
+{
+    use WithFileUploads;
+
+    public $archivo = null;
+    public string $nombreArchivo = '';
+    public string $paso = 'subir';          // subir | revisar | listo
+    public array $filas = [];
+    public bool $soloProblemas = false;
+    public array $errores = [];             // detalle cuando no se pudo aplicar
+    public ?int $loteId = null;
+
+    public function mount(): void
+    {
+        abort_unless(auth()->user()->can('products.manage'), 403);
+    }
+
+    public function analizar(ProductImportService $servicio): void
+    {
+        $this->autorizar();
+        $this->validate(['archivo' => 'required|file|max:2048|mimes:json,txt,csv,xlsx'], [
+            'archivo.required' => 'Elegí un archivo.',
+            'archivo.max' => 'El archivo no puede pasar de 2 MB.',
+            'archivo.mimes' => 'Tiene que ser JSON, Excel (.xlsx) o CSV.',
+        ]);
+
+        $ext = strtolower($this->archivo->getClientOriginalExtension());
+        $ruta = $this->archivo->getRealPath();
+        try {
+            $filas = in_array($ext, ['json', 'txt'], true)
+                ? app(InventoryJsonReader::class)->read($ruta)
+                : app(SpreadsheetReader::class)->read($ruta, $ext);
+        } catch (ImportException $e) {
+            $this->addError('archivo', $e->getMessage());
+
+            return;
+        } catch (\Throwable $e) {
+            report($e);
+            $this->addError('archivo', 'No se pudo leer el archivo. ¿Está dañado o en otro formato?');
+
+            return;
+        }
+
+        if ($filas === []) {
+            $this->addError('archivo', 'El archivo no tiene productos.');
+
+            return;
+        }
+        if (count($filas) > ProductImportService::MAX_FILAS) {
+            $this->addError('archivo', 'Más de '.ProductImportService::MAX_FILAS.' filas: partilo en varios archivos.');
+
+            return;
+        }
+
+        $this->nombreArchivo = $this->archivo->getClientOriginalName();
+        $this->filas = $servicio->analyze($filas);
+        $this->errores = [];
+        $this->paso = 'revisar';
+    }
+
+    /** Después de editar celdas o cambiar "incluir", recalcula estados. */
+    public function reanalizar(ProductImportService $servicio): void
+    {
+        $this->autorizar();
+        $this->filas = $servicio->analyze($this->filas);
+    }
+
+    public function excluirConErrores(): void
+    {
+        foreach ($this->filas as $i => $f) {
+            if ($f['estado'] === ImportRow::ERROR) {
+                $this->filas[$i]['incluir'] = false;
+            }
+        }
+    }
+
+    public function confirmar(ProductImportService $servicio): void
+    {
+        $this->autorizar();
+        $lock = Cache::lock('import-productos:'.auth()->id(), 120);
+        if (! $lock->get()) {
+            $this->errores = ['Ya hay una importación en curso.'];
+
+            return;
+        }
+
+        try {
+            $lote = $servicio->apply($this->filas, auth()->user(), $this->nombreArchivo ?: 'archivo');
+            $this->loteId = $lote->id;
+            $this->paso = 'listo';
+            $this->errores = [];
+            $this->dispatch('toast', message: "Listo: {$lote->summary['creados']} productos creados.", type: 'success');
+        } catch (ImportException $e) {
+            $this->errores = array_merge([$e->getMessage()], $e->detalles);
+            $this->filas = $servicio->analyze($this->filas);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    public function deshacer(int $loteId, ProductImportService $servicio): void
+    {
+        $this->autorizar();
+        $lote = ProductImportBatch::findOrFail($loteId);
+        try {
+            $avisos = $servicio->undo($lote, auth()->user());
+            $this->dispatch('toast', message: 'Importación deshecha.'.($avisos ? ' '.implode(' ', $avisos) : ''), type: 'success');
+        } catch (ImportException $e) {
+            $this->errores = array_merge([$e->getMessage()], $e->detalles);
+        }
+    }
+
+    public function empezarDeNuevo(): void
+    {
+        $this->reset(['archivo', 'nombreArchivo', 'filas', 'errores', 'loteId', 'soloProblemas']);
+        $this->paso = 'subir';
+    }
+
+    public function render()
+    {
+        $resumen = collect($this->filas)->countBy('estado');
+
+        return view('livewire.products.product-import', [
+            'unidades' => Unit::orderBy('name')->get(['id', 'name']),
+            'resumen' => $resumen,
+            'hayErroresIncluidos' => collect($this->filas)->contains(fn ($f) => $f['incluir'] && $f['estado'] === ImportRow::ERROR),
+            'lotes' => ProductImportBatch::with('user')->latest()->limit(10)->get(),
+        ]);
+    }
+
+    private function autorizar(): void
+    {
+        abort_unless(auth()->user()->can('products.manage'), 403);
+    }
+}

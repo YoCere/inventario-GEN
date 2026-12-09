@@ -12,6 +12,12 @@
                     </x-secondary-button>
                 </a>
                 @can('products.manage')
+                    <a href="{{ route('products.import') }}">
+                        <x-secondary-button type="button">
+                            <x-heroicon-o-arrow-up-tray class="w-4 h-4 mr-2" />
+                            Importar productos
+                        </x-secondary-button>
+                    </a>
                     <x-secondary-button x-data x-on:click="$dispatch('import-receipt')">
                         <x-heroicon-o-camera class="w-4 h-4 mr-2" />
                         Importar de recibo
