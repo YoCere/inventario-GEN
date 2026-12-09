@@ -1,5 +1,11 @@
 @php use App\Services\Import\ImportRow; @endphp
 <div class="space-y-6">
+    @if($errores)
+        <div class="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800" role="alert">
+            @foreach($errores as $e)<div>{{ $e }}</div>@endforeach
+        </div>
+    @endif
+
     {{-- 1. Subir --}}
     @if($paso === 'subir')
         <div class="bg-card rounded-lg border p-6 space-y-4">
@@ -32,11 +38,6 @@
                 </label>
             </div>
 
-            @if($errores)
-                <div class="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-                    @foreach($errores as $e)<div>{{ $e }}</div>@endforeach
-                </div>
-            @endif
 
             <div class="overflow-x-auto">
                 <table class="min-w-full text-sm">
@@ -115,11 +116,6 @@
     @if($paso === 'listo')
         <div class="bg-card rounded-lg border p-6 space-y-3">
             <p class="font-medium">✅ Importación guardada.</p>
-            @if($errores)
-                <div class="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-                    @foreach($errores as $e)<div>{{ $e }}</div>@endforeach
-                </div>
-            @endif
             <div class="flex gap-2">
                 <a href="{{ route('products.index') }}"><x-primary-button type="button">Ver productos</x-primary-button></a>
                 <x-secondary-button wire:click="empezarDeNuevo">Importar otro archivo</x-secondary-button>

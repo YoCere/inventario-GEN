@@ -6,6 +6,7 @@ use App\DTOs\ProductData;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductImportBatch;
+use App\Models\ProductStock;
 use App\Models\User;
 use App\Services\CategoryService;
 use App\Services\ProductService;
@@ -22,6 +23,9 @@ class ProductImportService
 {
     public const STOCK_MINIMO_POR_DEFECTO = 1;
     public const MAX_FILAS = 1000;
+    public const MAX_TEXTO = 255;
+    public const MAX_PRECIO = 10_000_000;   // Bs
+    public const MAX_CANTIDAD = 1_000_000;
 
     public function __construct(
         private ProductService $productos,
@@ -38,6 +42,7 @@ class ProductImportService
     public function analyze(array $filas): array
     {
         $existentes = $this->nombresExistentes();
+        $variasUbicaciones = $this->productosConVariasUbicaciones();
         $vistos = [];
 
         foreach ($filas as $i => $f) {
@@ -53,9 +58,14 @@ class ProductImportService
 
                 continue;
             }
+            if (mb_strlen($nombre) > self::MAX_TEXTO) {
+                $filas[$i] = $this->error($f, 'El nombre es demasiado largo (máximo '.self::MAX_TEXTO.' caracteres).');
+
+                continue;
+            }
 
             if ($f['accion'] === ImportRow::AUMENTAR) {
-                $filas[$i] = $this->analizarAumento($f, $existentes[$clave] ?? null);
+                $filas[$i] = $this->analizarAumento($f, $existentes[$clave] ?? null, $variasUbicaciones);
 
                 continue;
             }
@@ -103,17 +113,35 @@ class ProductImportService
         return $mapa;
     }
 
-    private function analizarAumento(array $f, ?int $productId): array
+    /** @return array<int,true> ids de productos con stock en más de una ubicación */
+    private function productosConVariasUbicaciones(): array
+    {
+        return ProductStock::query()->select('product_id')->groupBy('product_id')
+            ->havingRaw('count(*) > 1')->pluck('product_id')->mapWithKeys(fn ($id) => [(int) $id => true])->all();
+    }
+
+    private function analizarAumento(array $f, ?int $productId, array $variasUbicaciones = []): array
     {
         if ($productId === null) {
             return $this->error($f, 'No existe un producto con ese nombre para aumentarle stock.');
         }
+        if (isset($variasUbicaciones[$productId])) {
+            return $this->error($f, 'Tiene stock en varias ubicaciones: sumalo desde Compras o Ubicaciones.');
+        }
         if (! $this->esEnteroNoNegativo($f['incremento']) || (int) $f['incremento'] === 0) {
             return $this->error($f, 'El aumento de stock tiene que ser un número entero mayor a 0.');
         }
+        if ((float) $f['incremento'] > self::MAX_CANTIDAD) {
+            return $this->error($f, 'El aumento de stock es demasiado grande (máximo '.number_format(self::MAX_CANTIDAD, 0, ',', '.').').');
+        }
         foreach (['precio_compra', 'precio_venta'] as $campo) {
-            if ($f[$campo] !== null && $f[$campo] !== '' && ! $this->esMontoValido($f[$campo])) {
-                return $this->error($f, "El {$this->etiqueta($campo)} no es un número válido.");
+            if ($f[$campo] !== null && $f[$campo] !== '') {
+                if (! $this->esMontoValido($f[$campo])) {
+                    return $this->error($f, "El {$this->etiqueta($campo)} no es un número válido.");
+                }
+                if ((float) $f[$campo] > self::MAX_PRECIO) {
+                    return $this->error($f, "El {$this->etiqueta($campo)} es demasiado grande.");
+                }
             }
         }
         $f['product_id'] = $productId;
@@ -128,15 +156,23 @@ class ProductImportService
             if (! $this->esMontoValido($f[$campo])) {
                 return $this->error($f, "Falta o no es válido el {$this->etiqueta($campo)}.");
             }
+            if ((float) $f[$campo] > self::MAX_PRECIO) {
+                return $this->error($f, "El {$this->etiqueta($campo)} es demasiado grande (máximo ".number_format(self::MAX_PRECIO, 0, ',', '.').' Bs).');
+            }
         }
         if (! $this->esEnteroNoNegativo($f['stock'])) {
             return $this->error($f, 'El stock tiene que ser un número entero (0 o más).');
+        }
+        if ((float) $f['stock'] > self::MAX_CANTIDAD) {
+            return $this->error($f, 'El stock es demasiado grande (máximo '.number_format(self::MAX_CANTIDAD, 0, ',', '.').').');
         }
         if ($f['stock_minimo'] === null || $f['stock_minimo'] === '') {
             $f['stock_minimo'] = self::STOCK_MINIMO_POR_DEFECTO;
             $f['mensajes'][] = 'Sin stock mínimo: se usa '.self::STOCK_MINIMO_POR_DEFECTO.'.';
         } elseif (! $this->esEnteroNoNegativo($f['stock_minimo'])) {
             return $this->error($f, 'El stock mínimo tiene que ser un número entero.');
+        } elseif ((float) $f['stock_minimo'] > self::MAX_CANTIDAD) {
+            return $this->error($f, 'El stock mínimo es demasiado grande (máximo '.number_format(self::MAX_CANTIDAD, 0, ',', '.').').');
         } else {
             $f['stock_minimo'] = (int) $f['stock_minimo'];
         }
@@ -176,6 +212,9 @@ class ProductImportService
         }
         if ($f['categoria'] === '') {
             return $this->error($f, 'Falta la categoría.');
+        }
+        if (mb_strlen($f['categoria']) > self::MAX_TEXTO) {
+            return $this->error($f, 'La categoría es demasiado larga (máximo '.self::MAX_TEXTO.' caracteres).');
         }
         if (! $this->categorias->findByName($f['categoria'])) {
             $f['mensajes'][] = "Categoría nueva: «{$f['categoria']}».";

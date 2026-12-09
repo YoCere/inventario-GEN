@@ -112,6 +112,9 @@ class ProductImport extends Component
         } catch (ImportException $e) {
             $this->errores = array_merge([$e->getMessage()], $e->detalles);
             $this->filas = $servicio->analyze($this->filas);
+        } catch (\Throwable $e) {
+            report($e);
+            $this->errores = ['No se pudo guardar. No se cambió nada. Detalle: '.$e->getMessage()];
         } finally {
             $lock->release();
         }
@@ -124,8 +127,18 @@ class ProductImport extends Component
         try {
             $avisos = $servicio->undo($lote, auth()->user());
             $this->dispatch('toast', message: 'Importación deshecha.'.($avisos ? ' '.implode(' ', $avisos) : ''), type: 'success');
+            if ($this->loteId === $lote->id) {
+                $this->empezarDeNuevo();
+            } else {
+                $this->errores = [];
+            }
         } catch (ImportException $e) {
             $this->errores = array_merge([$e->getMessage()], $e->detalles);
+            $this->dispatch('toast', message: $e->getMessage(), type: 'error');
+        } catch (\Throwable $e) {
+            report($e);
+            $this->errores = ['No se pudo deshacer. No se cambió nada. Detalle: '.$e->getMessage()];
+            $this->dispatch('toast', message: 'No se pudo deshacer.', type: 'error');
         }
     }
 
