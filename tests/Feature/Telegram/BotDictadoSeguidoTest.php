@@ -154,6 +154,70 @@ class BotDictadoSeguidoTest extends TestCase
         $this->assertContains([self::CHAT, $idResumen, null], $this->botonesApagados, 'El resumen viejo no puede seguir ofreciendo Guardar.');
     }
 
+    public function test_si_estaba_editando_un_alta_completa_tambien_se_guarda(): void
+    {
+        $this->altaHastaRevision('Mate imperial');
+        $this->toqueDeBoton('prod:editar');
+
+        $this->mandarTexto('crear un producto');
+
+        $this->assertSame(['Mate imperial'], Product::pluck('name')->all());
+    }
+
+    public function test_si_estaba_corrigiendo_un_campo_se_guarda_con_lo_que_tenia(): void
+    {
+        $this->altaHastaRevision('Mate imperial');
+        $this->toqueDeBoton('prod:editar');
+        $this->toqueDeBoton('prod:campo:nombre');
+
+        $this->mandarTexto('crear un producto');
+
+        $this->assertSame(['Mate imperial'], Product::pluck('name')->all());
+    }
+
+    public function test_si_esperaba_la_foto_del_alta_completa_se_guarda_con_las_fotos_recibidas(): void
+    {
+        $this->mandarTexto('crear un producto');
+        foreach (['Mate imperial', 'mates', '250', '350', '20', '5'] as $t) {
+            $this->mandarTexto($t);
+        }
+        $this->assertSame('nuevo:foto', $this->paso());
+        $conv = TelegramConversation::where('chat_id', self::CHAT)->first();
+        $conv->update(['data' => array_merge($conv->data, ['fotos' => ['products/ya-recibida.jpg'], 'foto_path' => 'products/ya-recibida.jpg'])]);
+
+        $this->mandarTexto('crear un producto');
+
+        $this->assertSame(['Mate imperial'], Product::pluck('name')->all());
+        $this->assertSame('products/ya-recibida.jpg', Product::first()->image_path);
+    }
+
+    public function test_cancelar_todo_no_guarda_ni_dice_que_faltaban_datos(): void
+    {
+        $this->altaHastaRevision('Mate imperial');
+        $this->enviados = [];
+
+        $this->mandarTexto('cancelar todo');
+
+        $this->assertSame(0, Product::count());
+        $this->assertNull($this->paso());
+        $textos = implode("\n", $this->enviados);
+        $this->assertStringContainsString('Proceso anterior cancelado', $textos);
+        $this->assertStringNotContainsString('faltaban datos', $textos);
+        $this->assertStringNotContainsString('Empiezo el siguiente', $textos);
+    }
+
+    private function toqueDeBoton(string $data): void
+    {
+        app(BotHandler::class)->dispatch([
+            'callback_query' => [
+                'id' => 'toque-1',
+                'from' => ['id' => (int) self::CHAT],
+                'message' => ['message_id' => 4242, 'chat' => ['id' => (int) self::CHAT]],
+                'data' => $data,
+            ],
+        ]);
+    }
+
     private function altaHastaRevision(string $nombre): void
     {
         $this->mandarTexto('crear un producto');

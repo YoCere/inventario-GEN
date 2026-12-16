@@ -1563,7 +1563,9 @@ class BotHandler
                     . ' Sigo con el siguiente.'
                 );
             } else {
-                $perdido = str_starts_with($conv->step, 'nuevo:') ? $this->productHandler->nombreEnCurso($conv) : null;
+                $perdido = $pideUnAlta && str_starts_with($conv->step, 'nuevo:')
+                    ? $this->productHandler->nombreEnCurso($conv)
+                    : null;
                 $conv->delete();
                 $this->telegram->sendMessage(
                     $chatId,
