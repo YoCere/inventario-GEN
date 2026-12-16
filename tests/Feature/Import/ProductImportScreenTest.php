@@ -81,6 +81,42 @@ class ProductImportScreenTest extends TestCase
         $this->assertSame(0, Product::count());
     }
 
+    private function jsonUnidad(string $unidad, $venta = 140): UploadedFile
+    {
+        return UploadedFile::fake()->createWithContent('inv.json', json_encode(['productos_nuevos' => [
+            ['numero_audio' => 1, 'nombre' => 'Cinto A', 'categoria' => 'Cintos', 'precio_compra' => 75, 'precio_venta' => $venta, 'stock' => 10, 'stock_minimo' => 2, 'unidad_medida' => $unidad],
+        ]]));
+    }
+
+    public function test_la_unidad_reconocida_se_muestra_sin_decir_que_no_existe(): void
+    {
+        $this->actingAs($this->admin);
+        Livewire::test(ProductImport::class)
+            ->set('archivo', $this->jsonUnidad('unidades'))
+            ->call('analizar')
+            ->assertSee('unidades → Unidad')
+            ->assertDontSee('(no existe)');
+    }
+
+    public function test_una_unidad_que_no_existe_lo_dice(): void
+    {
+        $this->actingAs($this->admin);
+        Livewire::test(ProductImport::class)
+            ->set('archivo', $this->jsonUnidad('toneladas'))
+            ->call('analizar')
+            ->assertSee('toneladas (no existe)');
+    }
+
+    public function test_una_fila_con_error_de_precio_no_dice_que_la_unidad_no_existe(): void
+    {
+        $this->actingAs($this->admin);
+        Livewire::test(ProductImport::class)
+            ->set('archivo', $this->jsonUnidad('unidades', 'mucho'))
+            ->call('analizar')
+            ->assertSee('precio de venta')
+            ->assertDontSee('(no existe)');
+    }
+
     public function test_descargar_plantilla(): void
     {
         $this->actingAs($this->admin)->get(route('products.import.template'))

@@ -74,7 +74,11 @@
                                         <option value="">(por defecto)</option>
                                         @foreach($unidades as $u)<option value="{{ $u->name }}">{{ $u->name }}</option>@endforeach
                                         @if($f['unidad'] && ! $unidades->contains('name', $f['unidad']))
-                                            <option value="{{ $f['unidad'] }}">{{ $f['unidad'] }} (no existe)</option>
+                                            @php
+                                                $reconocida = $unidades->firstWhere('id', $f['unit_id'] ?? null);
+                                                $noExiste = collect($f['mensajes'])->contains(fn ($m) => str_starts_with($m, 'No hay una unidad'));
+                                            @endphp
+                                            <option value="{{ $f['unidad'] }}">{{ $f['unidad'].($reconocida ? ' → '.$reconocida->name : ($noExiste ? ' (no existe)' : '')) }}</option>
                                         @endif
                                     </select>
                                 </td>
