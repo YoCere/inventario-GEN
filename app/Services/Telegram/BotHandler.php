@@ -1544,13 +1544,24 @@ class BotHandler
             // Dictado seguido: si el alta anterior ya estaba lista, se guarda en
             // vez de tirarla. Solo cuando lo que llega es OTRA alta: "cancelar
             // todo" sigue cancelando.
-            $guardado = $pideUnAlta
+            // Si además pidió descartar ("cancelar todo y crear un producto"),
+            // manda el descarte: no se guarda nada.
+            // Paso y nombre se leen antes: crearProducto borra la conversación.
+            $estabaEditando = str_starts_with($conv->step, 'nuevo:editar');
+            $nombreAntes = $this->productHandler->nombreEnCurso($conv);
+            $guardado = ($pideUnAlta && ! $quiereSalir)
                 ? $this->productHandler->guardarSiEstaCompleto($chatId, $conv)
                 : null;
 
             if ($guardado === 'guardado') {
                 // crearProducto ya avisó "Producto creado" con el nombre.
-                $this->telegram->sendMessage($chatId, "➡️ Sigo con el siguiente.");
+                $this->telegram->sendMessage(
+                    $chatId,
+                    $estabaEditando
+                        ? '⚠️ Estabas corrigiendo' . ($nombreAntes !== null ? " «{$nombreAntes}»" : '')
+                            . ': lo guardé con los datos que tenía. Revisalo después. Sigo con el siguiente.'
+                        : "➡️ Sigo con el siguiente."
+                );
             } elseif ($guardado === 'fallo') {
                 // crearProducto ya avisó del error; acá se dice cuál alta se perdió.
                 $perdido = $this->productHandler->nombreEnCurso($conv);
@@ -1563,7 +1574,7 @@ class BotHandler
                     . ' Sigo con el siguiente.'
                 );
             } else {
-                $perdido = $pideUnAlta && str_starts_with($conv->step, 'nuevo:')
+                $perdido = $pideUnAlta && ! $quiereSalir && str_starts_with($conv->step, 'nuevo:')
                     ? $this->productHandler->nombreEnCurso($conv)
                     : null;
                 $conv->delete();

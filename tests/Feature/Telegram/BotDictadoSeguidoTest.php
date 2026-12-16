@@ -206,6 +206,47 @@ class BotDictadoSeguidoTest extends TestCase
         $this->assertStringNotContainsString('Empiezo el siguiente', $textos);
     }
 
+    public function test_pedir_descartar_junto_con_un_alta_nueva_no_guarda_la_vieja(): void
+    {
+        foreach (['cancelar todo y crear un producto', 'quiero empezar de nuevo el producto'] as $frase) {
+            foreach ([false, true] as $corrigiendo) {
+                $this->altaHastaRevision('Mate imperial');
+                if ($corrigiendo) {
+                    $this->toqueDeBoton('prod:editar');
+                    $this->toqueDeBoton('prod:campo:nombre');
+                }
+                $this->enviados = [];
+
+                $this->mandarTexto($frase);
+
+                $textos = implode("\n", $this->enviados);
+                $this->assertSame(0, Product::count(), $frase);
+                $this->assertStringNotContainsString('Producto creado', $textos, $frase);
+                $this->assertStringNotContainsString('faltaban datos', $textos, $frase);
+                $this->assertStringContainsString('Proceso anterior cancelado', $textos, $frase);
+                $this->assertStringStartsWith('nuevo:', (string) $this->paso(), $frase);
+            }
+        }
+    }
+
+    public function test_avisa_que_guardo_un_alta_que_estaba_corrigiendo_y_no_cuando_estaba_en_el_resumen(): void
+    {
+        $this->altaHastaRevision('Mate imperial');
+        $this->toqueDeBoton('prod:editar');
+        $this->enviados = [];
+        $this->mandarTexto('crear un producto');
+        $textos = implode("\n", $this->enviados);
+        $this->assertStringContainsString('Estabas corrigiendo «Mate imperial»', $textos);
+        $this->assertStringContainsString('lo guardé con los datos que tenía', $textos);
+
+        TelegramConversation::where('chat_id', self::CHAT)->delete();
+        $this->altaHastaRevision('Bombilla');
+        $this->enviados = [];
+        $this->mandarTexto('crear un producto');
+        $this->assertStringNotContainsString('Estabas corrigiendo', implode("\n", $this->enviados));
+        $this->assertStringContainsString('Sigo con el siguiente', implode("\n", $this->enviados));
+    }
+
     private function toqueDeBoton(string $data): void
     {
         app(BotHandler::class)->dispatch([
