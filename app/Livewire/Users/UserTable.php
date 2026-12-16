@@ -125,6 +125,9 @@ final class UserTable extends PowerGridComponent
             try {
                 $service->deleteUser($user);
                 $this->dispatch('toast', message: 'Usuario eliminado correctamente.', type: 'success');
+            } catch (\Illuminate\Database\QueryException $e) {
+                report($e);
+                $this->dispatch('toast', message: 'No se puede eliminar: este usuario tiene registros a su nombre en el sistema.', type: 'error');
             } catch (\Exception $e) {
                 $this->dispatch('toast', message: $e->getMessage(), type: 'error');
             }
