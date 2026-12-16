@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\User;
 use App\DTOs\UserData;
 use App\Models\Purchase;
+use App\Models\ProductImportBatch;
 use App\Models\FinanceTransaction;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
@@ -80,6 +81,10 @@ class UserService
 
         if (FinanceTransaction::where('created_by', $user->id)->exists()) {
             throw ValidationException::withMessages(['user' => 'Cannot delete user who has recorded finance transactions.']);
+        }
+
+        if (ProductImportBatch::where('user_id', $user->id)->exists()) {
+            throw ValidationException::withMessages(['user' => 'No se puede eliminar: este usuario importó productos y queda como autor en el historial.']);
         }
 
         $user->delete();
