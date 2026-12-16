@@ -11,6 +11,8 @@ use App\Models\ProductImportBatch;
 use App\Models\ProductionConsumption;
 use App\Models\ProductionOrder;
 use App\Models\ProductStock;
+use App\Models\PurchaseItem;
+use App\Models\SaleItem;
 use App\Models\StockTransferItem;
 use App\Models\Unit;
 use App\Models\User;
@@ -166,11 +168,24 @@ class ProductImportService
         return $mapa;
     }
 
-    /** @return array<int,true> ids de productos con stock en más de una ubicación */
-    private function productosConVariasUbicaciones(): array
+    /**
+     * @param list<int>|null $ids solo mirar estos productos (null = todos)
+     * @return array<int,true> ids de productos con stock en más de una ubicación
+     */
+    private function productosConVariasUbicaciones(?array $ids = null): array
     {
-        return ProductStock::query()->select('product_id')->groupBy('product_id')
-            ->havingRaw('count(*) > 1')->pluck('product_id')->mapWithKeys(fn ($id) => [(int) $id => true])->all();
+        $mapa = [];
+        foreach ($ids === null ? [null] : array_chunk($ids, 500) as $grupo) {
+            $q = ProductStock::query()->select('product_id')->groupBy('product_id')->havingRaw('count(*) > 1');
+            if ($grupo !== null) {
+                $q->whereIn('product_id', $grupo);
+            }
+            foreach ($q->pluck('product_id') as $id) {
+                $mapa[(int) $id] = true;
+            }
+        }
+
+        return $mapa;
     }
 
     /** $sobreAltaNueva: el producto todavía no existe, lo crea otra fila de este mismo archivo. */
@@ -591,23 +606,28 @@ class ProductImportService
     /**
      * Usos que no son venta ni compra, con una consulta por tabla para todo el lote.
      * El borrado de productos es lógico: las claves foráneas no lo frenan. Una receta
-     * borrada (soft delete) y sus componentes no cuentan.
+     * borrada (o cuyo producto dueño está borrado), un traspaso cancelado y sus
+     * componentes no cuentan. Cada motivo dice qué hacer.
      *
      * @param list<int> $ids
-     * @return array<int,string> product_id => motivo
+     * @return array<int,string> product_id => motivo (sin punto final)
      */
     private function usosFueraDeVentas(array $ids): array
     {
+        $sinRetorno = 'este lote ya no se puede deshacer; borrá a mano los productos que no uses';
         $motivos = [];
         foreach (array_chunk($ids, 500) as $grupo) {
             $consultas = [
-                'tiene un traspaso de stock' => StockTransferItem::whereIn('product_id', $grupo)->pluck('product_id'),
-                'se usa en producción' => ProductionOrder::whereIn('product_id', $grupo)->pluck('product_id')
+                'se usa en una receta: sacalo de la receta y volvé a intentar' => BillOfMaterial::whereIn('product_id', $grupo)->pluck('product_id')
+                    ->merge(BomComponent::whereIn('component_product_id', $grupo)->whereHas('bom.product')->pluck('component_product_id')),
+                'está en un traspaso en borrador: cancelalo y volvé a intentar' => StockTransferItem::whereIn('product_id', $grupo)
+                    ->whereHas('transfer', fn ($q) => $q->where('status', 'draft'))->pluck('product_id'),
+                "tiene un traspaso hecho: {$sinRetorno}" => StockTransferItem::whereIn('product_id', $grupo)
+                    ->whereHas('transfer', fn ($q) => $q->whereNotIn('status', ['draft', 'cancelled']))->pluck('product_id'),
+                "se usa en producción: {$sinRetorno}" => ProductionOrder::whereIn('product_id', $grupo)->pluck('product_id')
                     ->merge(ProductionConsumption::whereIn('component_product_id', $grupo)->pluck('component_product_id')),
-                'se usa en una receta' => BillOfMaterial::whereIn('product_id', $grupo)->pluck('product_id')
-                    ->merge(BomComponent::whereIn('component_product_id', $grupo)->whereHas('bom')->pluck('component_product_id')),
             ];
-            // El último gana: el orden va de menos a más importante para el mensaje.
+            // El último gana: los que no tienen vuelta atrás van al final, para que el mensaje los diga.
             foreach ($consultas as $motivo => $productIds) {
                 foreach ($productIds as $id) {
                     $motivos[(int) $id] = $motivo;
@@ -651,13 +671,38 @@ class ProductImportService
             $efectos = $batch->effects;
             $bloqueos = [];
 
-            $enUso = $this->usosFueraDeVentas(array_map('intval', array_column($efectos['creados'] ?? [], 'product_id')));
+            $idsCreados = array_map('intval', array_column($efectos['creados'] ?? [], 'product_id'));
+            $idsAumentados = array_map('intval', array_column($efectos['aumentos'] ?? [], 'product_id'));
+            $todos = array_values(array_unique(array_merge($idsCreados, $idsAumentados)));
+            sort($todos);
+
+            // Primero se bloquean todos los productos del lote (en orden, de a bloques) y recién
+            // después se leen los usos: así, con REPEATABLE READ, no se ve una foto vieja.
+            /** @var array<int,Product> $productos */
+            $productos = [];
+            foreach (array_chunk($todos, 500) as $grupo) {
+                foreach (Product::whereIn('id', $grupo)->orderBy('id')->lockForUpdate()->with('stocks')->get() as $p) {
+                    $productos[$p->id] = $p;
+                }
+            }
+
+            $conVentas = [];
+            foreach (array_chunk($idsCreados, 500) as $grupo) {
+                foreach ([SaleItem::class, PurchaseItem::class] as $modelo) {
+                    foreach ($modelo::whereIn('product_id', $grupo)->distinct()->pluck('product_id') as $id) {
+                        $conVentas[(int) $id] = true;
+                    }
+                }
+            }
+            $enUso = $this->usosFueraDeVentas($idsCreados);
+            $variasUbicaciones = $idsAumentados === [] ? [] : $this->productosConVariasUbicaciones($idsAumentados);
+
             foreach ($efectos['creados'] ?? [] as $c) {
-                $p = Product::lockForUpdate()->find($c['product_id']);
+                $p = $productos[(int) $c['product_id']] ?? null;
                 if (! $p) {
                     continue; // ya lo borraron a mano
                 }
-                if ($p->saleItems()->exists() || $p->purchaseItems()->exists()) {
+                if (isset($conVentas[$p->id])) {
                     $bloqueos[] = "«{$p->name}» ya tiene ventas o compras.";
                 } elseif (isset($enUso[$p->id])) {
                     $bloqueos[] = "«{$p->name}» {$enUso[$p->id]}.";
@@ -666,10 +711,12 @@ class ProductImportService
                 }
             }
             foreach ($efectos['aumentos'] ?? [] as $a) {
-                $p = Product::lockForUpdate()->find($a['product_id']);
+                $p = $productos[(int) $a['product_id']] ?? null;
                 $ahora = $p ? ['quantity' => (int) $p->quantity, 'purchase_price' => (int) $p->purchase_price, 'selling_price' => (int) $p->selling_price] : null;
                 if ($ahora === null || ! $this->mismosValores($ahora, $a['despues'])) {
                     $bloqueos[] = '«'.($p->name ?? "#{$a['product_id']}").'» cambió después del aumento.';
+                } elseif (isset($variasUbicaciones[$p->id])) {
+                    $bloqueos[] = "«{$p->name}» hoy tiene stock en varias ubicaciones: juntalo en una sola desde Ubicaciones y volvé a intentar.";
                 }
             }
             if ($bloqueos !== []) {
@@ -677,12 +724,12 @@ class ProductImportService
             }
 
             foreach ($efectos['creados'] ?? [] as $c) {
-                if ($p = Product::find($c['product_id'])) {
+                if ($p = $productos[(int) $c['product_id']] ?? null) {
                     $this->productos->deleteProduct($p);
                 }
             }
             foreach ($efectos['aumentos'] ?? [] as $a) {
-                $this->guardarValores(Product::lockForUpdate()->with('stocks')->findOrFail($a['product_id']), $a['antes']);
+                $this->guardarValores($productos[(int) $a['product_id']], $a['antes']);
             }
 
             $avisos = [];
