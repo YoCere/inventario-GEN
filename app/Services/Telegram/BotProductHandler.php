@@ -1424,7 +1424,8 @@ class BotProductHandler
     /**
      * Guarda el alta que está esperando "Guardar" si no le falta ningún dato.
      *
-     * Lo usa el ruteo cuando llega otro alta mientras esta está en revisión:
+     * Lo usa el ruteo cuando llega otro alta mientras esta está en revisión (el
+     * resumen, o corrigiéndolo: Editar, un campo, la foto):
      * quien dicta audio tras audio no toca Guardar entre uno y otro, y antes el
      * producto anterior se descartaba en silencio.
      *
@@ -1434,7 +1435,7 @@ class BotProductHandler
      */
     public function guardarSiEstaCompleto(string $chatId, TelegramConversation $conversation): ?string
     {
-        if ($conversation->step !== self::STEP_REVISAR) {
+        if (! $this->enRevision($conversation->step)) {
             return null;
         }
 

@@ -6,10 +6,13 @@ use App\Services\Import\ImportException;
 use App\Services\Import\ImportRow;
 use App\Services\Import\ImportTemplate;
 use App\Services\Import\Readers\SpreadsheetReader;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class SpreadsheetReaderTest extends TestCase
 {
+    use RefreshDatabase;
+
     private function csv(string $contenido): string
     {
         $ruta = tempnam(sys_get_temp_dir(), 'imp').'.csv';
@@ -103,5 +106,46 @@ Cañón;Cañonería
 
         $this->expectException(ImportException::class);
         app(\App\Services\Import\Readers\InventoryJsonReader::class)->read($ruta);
+    }
+
+    /** XLSX con la fila 1 de encabezados y una fila con el precio como fórmula (=10*2). */
+    private function xlsxConFormula(bool $conValorCalculado): string
+    {
+        $ruta = tempnam(sys_get_temp_dir(), 'imp').'.xlsx';
+        $w = new \OpenSpout\Writer\XLSX\Writer();
+        $w->openToFile($ruta);
+        $w->addRow(\OpenSpout\Common\Entity\Row::fromValues(['nombre', 'categoria', 'precio_compra', 'precio_venta', 'stock']));
+        $w->addRow(\OpenSpout\Common\Entity\Row::fromValues(['Cinto', 'Cintos', 5, '=10*2', 3]));
+        $w->close();
+
+        if ($conValorCalculado) {
+            // El writer de OpenSpout no escribe el valor calculado; lo agregamos como lo hace Excel.
+            $zip = new \ZipArchive();
+            $zip->open($ruta);
+            $xml = $zip->getFromName('xl/worksheets/sheet1.xml');
+            $this->assertStringContainsString('<f>10*2</f></c>', $xml);
+            $zip->addFromString('xl/worksheets/sheet1.xml', str_replace('<f>10*2</f></c>', '<f>10*2</f><v>20</v></c>', $xml));
+            $zip->close();
+        }
+
+        return $ruta;
+    }
+
+    public function test_formula_de_excel_se_lee_con_su_valor_calculado(): void
+    {
+        [$f] = app(SpreadsheetReader::class)->read($this->xlsxConFormula(true));
+
+        $this->assertEquals(20, $f['precio_venta']);
+        $this->assertNotSame('=10*2', $f['precio_venta']);
+    }
+
+    public function test_formula_sin_valor_calculado_da_error_de_fila_y_no_un_dato_inventado(): void
+    {
+        [$f] = app(SpreadsheetReader::class)->read($this->xlsxConFormula(false));
+        $this->assertSame('=10*2', $f['precio_venta']);
+
+        $filas = app(\App\Services\Import\ProductImportService::class)->analyze([$f]);
+
+        $this->assertSame(ImportRow::ERROR, $filas[0]['estado']);
     }
 }
