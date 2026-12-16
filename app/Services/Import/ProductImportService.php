@@ -296,13 +296,31 @@ class ProductImportService
         return is_numeric($v) && (float) $v >= 0;
     }
 
+    /**
+     * Única limpieza de texto que usan decimal(), esAmbiguo() y revisarSeparadores():
+     * sin espacios de borde, sin «+» inicial, sin ceros a la izquierda y con los
+     * espacios de miles ("1 000", también U+00A0 y U+202F) quitados. Un espacio
+     * que no separa grupos de 3 se deja: no es un número y da error.
+     */
+    private function limpiar(string $v): string
+    {
+        $v = preg_replace('/^[\s\x{00A0}\x{202F}]+|[\s\x{00A0}\x{202F}]+$/u', '', $v) ?? $v;
+        $v = preg_replace('/^\+(?=[\d.,])/', '', $v);
+        $v = preg_replace('/^0+(?=\d)/', '', $v);
+        if (preg_match('/^\d{1,3}([ \x{00A0}\x{202F}]\d{3})+([.,]\d+)?$/u', $v)) {
+            $v = preg_replace('/[ \x{00A0}\x{202F}]/u', '', $v);
+        }
+
+        return $v;
+    }
+
     /** Punto de miles y coma decimal, como se escribe en Bolivia. Los números reales no se tocan. */
     private function decimal(mixed $v): mixed
     {
         if (! is_string($v)) {
             return $v;
         }
-        $v = trim($v);
+        $v = $this->limpiar($v);
         if (preg_match('/^[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/', $v)) {        // 1.000 · 1.234,50
             return str_replace(',', '.', str_replace('.', '', $v));
         }
@@ -319,7 +337,7 @@ class ProductImportService
     /** "1,000" puede ser mil o uno: no se adivina. */
     private function esAmbiguo(mixed $v): bool
     {
-        return is_string($v) && preg_match('/^[1-9]\d{0,2}(,\d{3})+$/', trim($v)) === 1;
+        return is_string($v) && preg_match('/^[1-9]\d{0,2}(,\d{3})+$/', $this->limpiar($v)) === 1;
     }
 
     private function flotante(mixed $v): float
@@ -339,6 +357,12 @@ class ProductImportService
         return is_numeric($v) && (float) $v >= 0 && floor((float) $v) == (float) $v;
     }
 
+    private function usaSeparadorDeMiles(string $v): bool
+    {
+        return preg_match('/^[1-9]\d{0,2}([.,]\d{3})+([.,]\d+)?$/', $this->limpiar($v)) === 1
+            || preg_match('/^[\s\x{00A0}\x{202F}]*\+?\d{1,3}([ \x{00A0}\x{202F}]\d{3})+([.,]\d+)?[\s\x{00A0}\x{202F}]*$/u', $v) === 1;
+    }
+
     /** Error si un número es ambiguo; aviso si se interpretó un separador de miles. No cambia el valor de la fila. */
     private function revisarSeparadores(array $f, array $campos): array
     {
@@ -346,8 +370,8 @@ class ProductImportService
             if ($this->esAmbiguo($f[$campo])) {
                 return $this->error($f, "No queda claro si «{$f[$campo]}» es mil o uno: escribilo sin separador.");
             }
-            if (is_string($f[$campo]) && preg_match('/^[1-9]\d{0,2}([.,]\d{3})+([.,]\d+)?$/', trim($f[$campo]))) {
-                $f['mensajes'][] = "«{$f[$campo]}» se leyó como ".$this->decimal($f[$campo]).'.';
+            if (is_string($f[$campo]) && $this->usaSeparadorDeMiles($f[$campo])) {
+                $f['mensajes'][] = "«{$f[$campo]}» se leyó como ".str_replace('.', ',', (string) $this->decimal($f[$campo])).'.';
             }
         }
 

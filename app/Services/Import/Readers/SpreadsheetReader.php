@@ -6,6 +6,8 @@ use App\Services\Import\ImportException;
 use App\Services\Import\ImportRow;
 use App\Services\Import\ProductImportService;
 use Illuminate\Support\Str;
+use OpenSpout\Common\Entity\Cell;
+use OpenSpout\Common\Entity\Cell\FormulaCell;
 use OpenSpout\Reader\CSV\Options as CsvOptions;
 use OpenSpout\Reader\CSV\Reader as CsvReader;
 use OpenSpout\Reader\XLSX\Reader as XlsxReader;
@@ -45,11 +47,7 @@ class SpreadsheetReader
         try {
             foreach ($reader->getSheetIterator() as $hoja) {
                 foreach ($hoja->getRowIterator() as $n => $row) {
-                    $valores = array_map(fn ($v) => match (true) {
-                        is_string($v) => trim($v),
-                        $v instanceof \DateTimeInterface => $v->format('Y-m-d'),
-                        default => $v,
-                    }, $row->toArray());
+                    $valores = array_map(fn ($c) => $this->valorDeCelda($c), $row->getCells());
                     if ($mapa === null) {
                         $mapa = $this->mapear($valores);
 
@@ -79,6 +77,25 @@ class SpreadsheetReader
         }
 
         return $filas;
+    }
+
+    /** Una fórmula vale lo que Excel calculó; sin cálculo (o con 0, ver abajo) queda el texto y la fila da error. */
+    private function valorDeCelda(Cell $celda): mixed
+    {
+        $v = $celda->getValue();
+        if ($celda instanceof FormulaCell) {
+            // OpenSpout devuelve 0 (o "") cuando el archivo no trae el valor calculado, y no se
+            // puede distinguir de un cálculo que dio 0: ante la duda queda el texto "=..." y la
+            // fila da error en vez de guardar un cero inventado.
+            $calculado = $celda->getComputedValue();
+            $v = ($calculado === null || $calculado === '' || $calculado === 0 || $calculado === 0.0) ? $celda->getValue() : $calculado;
+        }
+
+        return match (true) {
+            is_string($v) => trim($v),
+            $v instanceof \DateTimeInterface => $v->format('Y-m-d'),
+            default => $v,
+        };
     }
 
     /**
