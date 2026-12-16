@@ -2,10 +2,16 @@
 
 namespace Tests\Feature\Import;
 
+use App\Models\BillOfMaterial;
+use App\Models\BomComponent;
 use App\Models\Category;
 use App\Models\Location;
 use App\Models\Product;
+use App\Models\ProductionConsumption;
+use App\Models\ProductionOrder;
 use App\Models\ProductImportBatch;
+use App\Models\StockTransfer;
+use App\Models\StockTransferItem;
 use App\Models\Unit;
 use App\Models\User;
 use App\Models\Warehouse;
@@ -112,5 +118,75 @@ class ProductImportUndoTest extends TestCase
 
         $this->expectException(ImportException::class);
         app(ProductImportService::class)->undo($lote->fresh(), $this->user);
+    }
+
+    /** @return array{0: ProductImportBatch, 1: Product, 2: Product} lote, Cuero, Cinto */
+    private function loteCueroYCinto(): array
+    {
+        $lote = $this->aplicar([$this->crear('Cuero'), $this->crear('Cinto')]);
+
+        return [$lote, Product::where('name', 'Cuero')->sole(), Product::where('name', 'Cinto')->sole()];
+    }
+
+    private function assertNoSeDeshace(ProductImportBatch $lote, string $palabra, array $nombres): void
+    {
+        try {
+            app(ProductImportService::class)->undo($lote, $this->user);
+            $this->fail('Debió bloquear.');
+        } catch (ImportException $e) {
+            $texto = implode(' | ', $e->detalles);
+            foreach ($nombres as $n) {
+                $this->assertStringContainsString("«{$n}»", $texto);
+            }
+            $this->assertStringContainsString($palabra, $texto);
+        }
+        $this->assertSame(2, Product::count());
+        $this->assertSame(ProductImportBatch::APLICADO, $lote->fresh()->status);
+    }
+
+    public function test_no_deshace_productos_usados_en_una_receta(): void
+    {
+        [$lote, $cuero, $cinto] = $this->loteCueroYCinto();
+        $bom = BillOfMaterial::create(['product_id' => $cinto->id]);
+        BomComponent::create(['bom_id' => $bom->id, 'component_product_id' => $cuero->id, 'quantity_per_unit' => 1]);
+
+        $this->assertNoSeDeshace($lote, 'receta', ['Cuero', 'Cinto']);
+    }
+
+    public function test_una_receta_borrada_no_bloquea(): void
+    {
+        [$lote, $cuero, $cinto] = $this->loteCueroYCinto();
+        $bom = BillOfMaterial::create(['product_id' => $cinto->id]);
+        BomComponent::create(['bom_id' => $bom->id, 'component_product_id' => $cuero->id, 'quantity_per_unit' => 1]);
+        $bom->delete();
+
+        app(ProductImportService::class)->undo($lote, $this->user);
+
+        $this->assertSame(0, Product::count());
+    }
+
+    public function test_no_deshace_productos_usados_en_produccion(): void
+    {
+        [$lote, $cuero, $cinto] = $this->loteCueroYCinto();
+        $bom = BillOfMaterial::create(['product_id' => $cinto->id]);
+        $bom->delete(); // la receta ya no existe, pero la producción hecha sí
+        $orden = ProductionOrder::create([
+            'code' => 'OP-1', 'product_id' => $cinto->id, 'bom_id' => $bom->id, 'quantity' => 1,
+            'production_date' => now()->toDateString(), 'location_id' => Location::value('id'),
+        ]);
+        ProductionConsumption::create(['production_order_id' => $orden->id, 'component_product_id' => $cuero->id, 'quantity' => 1]);
+
+        $this->assertNoSeDeshace($lote, 'producción', ['Cuero', 'Cinto']);
+    }
+
+    public function test_no_deshace_productos_en_un_traspaso(): void
+    {
+        [$lote, $cuero, $cinto] = $this->loteCueroYCinto();
+        $loc = Location::first();
+        $otra = Location::create(['name' => 'Bodega', 'code' => 'BOD', 'warehouse_id' => $loc->warehouse_id]);
+        $t = StockTransfer::create(['reference' => 'TR-1', 'from_location_id' => $loc->id, 'to_location_id' => $otra->id, 'created_by' => $this->user->id]);
+        StockTransferItem::create(['transfer_id' => $t->id, 'product_id' => $cuero->id, 'quantity' => 1]);
+
+        $this->assertNoSeDeshace($lote, 'traspaso', ['Cuero']);
     }
 }

@@ -3,10 +3,15 @@
 namespace App\Services\Import;
 
 use App\DTOs\ProductData;
+use App\Models\BillOfMaterial;
+use App\Models\BomComponent;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductImportBatch;
+use App\Models\ProductionConsumption;
+use App\Models\ProductionOrder;
 use App\Models\ProductStock;
+use App\Models\StockTransferItem;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\CategoryService;
@@ -513,6 +518,36 @@ class ProductImportService
         return (int) round($this->flotante($bs) * 100);
     }
 
+    /**
+     * Usos que no son venta ni compra, con una consulta por tabla para todo el lote.
+     * El borrado de productos es lógico: las claves foráneas no lo frenan. Una receta
+     * borrada (soft delete) y sus componentes no cuentan.
+     *
+     * @param list<int> $ids
+     * @return array<int,string> product_id => motivo
+     */
+    private function usosFueraDeVentas(array $ids): array
+    {
+        $motivos = [];
+        foreach (array_chunk($ids, 500) as $grupo) {
+            $consultas = [
+                'tiene un traspaso de stock' => StockTransferItem::whereIn('product_id', $grupo)->pluck('product_id'),
+                'se usa en producción' => ProductionOrder::whereIn('product_id', $grupo)->pluck('product_id')
+                    ->merge(ProductionConsumption::whereIn('component_product_id', $grupo)->pluck('component_product_id')),
+                'se usa en una receta' => BillOfMaterial::whereIn('product_id', $grupo)->pluck('product_id')
+                    ->merge(BomComponent::whereIn('component_product_id', $grupo)->whereHas('bom')->pluck('component_product_id')),
+            ];
+            // El último gana: el orden va de menos a más importante para el mensaje.
+            foreach ($consultas as $motivo => $productIds) {
+                foreach ($productIds as $id) {
+                    $motivos[(int) $id] = $motivo;
+                }
+            }
+        }
+
+        return $motivos;
+    }
+
     /** Compara valor por valor: MySQL no conserva el orden de las claves de un JSON. */
     private function mismosValores(array $a, array $b): bool
     {
@@ -546,6 +581,7 @@ class ProductImportService
             $efectos = $batch->effects;
             $bloqueos = [];
 
+            $enUso = $this->usosFueraDeVentas(array_map('intval', array_column($efectos['creados'] ?? [], 'product_id')));
             foreach ($efectos['creados'] ?? [] as $c) {
                 $p = Product::lockForUpdate()->find($c['product_id']);
                 if (! $p) {
@@ -553,6 +589,8 @@ class ProductImportService
                 }
                 if ($p->saleItems()->exists() || $p->purchaseItems()->exists()) {
                     $bloqueos[] = "«{$p->name}» ya tiene ventas o compras.";
+                } elseif (isset($enUso[$p->id])) {
+                    $bloqueos[] = "«{$p->name}» {$enUso[$p->id]}.";
                 } elseif ((int) $p->quantity !== (int) $c['quantity']) {
                     $bloqueos[] = "«{$p->name}» cambió de stock ({$c['quantity']} → {$p->quantity}).";
                 }
