@@ -423,7 +423,7 @@ class ProductImportService
      *
      * @param list<array<string,mixed>> $filas
      */
-    public function apply(array $filas, User $user, string $origen): ProductImportBatch
+    public function apply(array $filas, User $user, string $origen, ?string $intento = null): ProductImportBatch
     {
         if (count($filas) > self::MAX_FILAS) {
             throw new ImportException('El archivo tiene más de '.self::MAX_FILAS.' filas. Partilo en varios.');
@@ -436,8 +436,28 @@ class ProductImportService
             throw new ImportException('No hay filas para importar.');
         }
 
-        return DB::transaction(function () use ($filas, $user, $origen) {
+        // Aumentos que llegan sobre un alta del mismo archivo (todavía sin producto): si al
+        // revalidar ya tienen producto, alguien creó ese nombre en el medio (o ya se confirmó).
+        $sobreAltas = [];
+        foreach (array_values($filas) as $i => $f) {
+            if (($f['incluir'] ?? false) && ($f['estado'] ?? null) === ImportRow::AUMENTO && ($f['product_id'] ?? null) === null) {
+                $sobreAltas[$i] = (string) ($f['nombre'] ?? '');
+            }
+        }
+
+        return DB::transaction(function () use ($filas, $user, $origen, $intento, $sobreAltas) {
+            if ($intento !== null && $intento !== '') {
+                $previo = ProductImportBatch::where('summary->intento', $intento)->first();
+                if ($previo) {
+                    throw new ImportYaGuardada($previo);
+                }
+            }
             $filas = $this->analyze($filas);
+            foreach ($sobreAltas as $i => $nombre) {
+                if (($filas[$i]['product_id'] ?? null) !== null) {
+                    throw new ImportException("\"{$nombre}\" se creó mientras revisabas (¿ya confirmaste este archivo?). Volvé a revisar el archivo.");
+                }
+            }
             $incluidas = array_values(array_filter($filas, fn ($f) => $f['incluir'] && $f['estado'] !== ImportRow::EXISTE));
 
             if ($incluidas === []) {
@@ -507,12 +527,13 @@ class ProductImportService
                 'user_id' => $user->id,
                 'source_name' => $origen,
                 'status' => ProductImportBatch::APLICADO,
-                'summary' => [
+                'summary' => array_filter([
+                    'intento' => $intento ?: null,
                     'creados' => count($efectos['creados']),
                     'aumentos' => count($efectos['aumentos']) + $aumentosEnAltas,
                     'categorias_nuevas' => count($efectos['categorias']),
                     'omitidos' => count($filas) - count($incluidas),
-                ],
+                ], fn ($v) => $v !== null),
                 'effects' => $efectos,
             ]);
         });
