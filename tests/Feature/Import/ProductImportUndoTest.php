@@ -43,6 +43,31 @@ class ProductImportUndoTest extends TestCase
         return ['nombre' => $nombre, 'categoria' => $cat, 'precio_compra' => 50, 'precio_venta' => 100, 'stock' => 10, 'stock_minimo' => 1, 'unidad' => 'unidades'];
     }
 
+    public function test_deshace_aumentos_aunque_mysql_reordene_las_claves_del_json(): void
+    {
+        $this->aplicar([$this->crear('Base')]);
+        $lote = $this->aplicar([
+            ['accion' => ImportRow::AUMENTAR, 'nombre' => 'Base', 'incremento' => 5, 'precio_venta' => 120],
+        ]);
+
+        // MySQL guarda las claves de un JSON ordenadas por largo: quantity, selling_price, purchase_price.
+        $efectos = $lote->effects;
+        foreach (['antes', 'despues'] as $k) {
+            $v = $efectos['aumentos'][0][$k];
+            $efectos['aumentos'][0][$k] = [
+                'quantity' => $v['quantity'],
+                'selling_price' => $v['selling_price'],
+                'purchase_price' => $v['purchase_price'],
+            ];
+        }
+        $lote->update(['effects' => $efectos]);
+
+        app(ProductImportService::class)->undo($lote->fresh(), $this->user);
+
+        $this->assertSame(10, (int) Product::sole()->quantity);
+        $this->assertSame(10000, (int) Product::sole()->selling_price);
+    }
+
     public function test_deshace_productos_categorias_y_aumentos(): void
     {
         $this->aplicar([$this->crear('Base', 'Viejas')]);

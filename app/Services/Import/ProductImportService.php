@@ -441,6 +441,18 @@ class ProductImportService
         return (int) round($this->flotante($bs) * 100);
     }
 
+    /** Compara valor por valor: MySQL no conserva el orden de las claves de un JSON. */
+    private function mismosValores(array $a, array $b): bool
+    {
+        foreach (['quantity', 'purchase_price', 'selling_price'] as $campo) {
+            if ((int) ($a[$campo] ?? 0) !== (int) ($b[$campo] ?? 0)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /**
      * Deshace un lote, todo o nada. Solo si nada cambió desde que se importó:
      * productos sin compras/ventas y con el mismo stock; aumentos con el mismo
@@ -476,7 +488,7 @@ class ProductImportService
             foreach ($efectos['aumentos'] ?? [] as $a) {
                 $p = Product::lockForUpdate()->find($a['product_id']);
                 $ahora = $p ? ['quantity' => (int) $p->quantity, 'purchase_price' => (int) $p->purchase_price, 'selling_price' => (int) $p->selling_price] : null;
-                if ($ahora !== $a['despues']) {
+                if ($ahora === null || ! $this->mismosValores($ahora, $a['despues'])) {
                     $bloqueos[] = '«'.($p->name ?? "#{$a['product_id']}").'» cambió después del aumento.';
                 }
             }
