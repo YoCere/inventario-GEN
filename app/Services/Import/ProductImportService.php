@@ -74,7 +74,14 @@ class ProductImportService
             }
 
             if ($f['accion'] === ImportRow::AUMENTAR) {
-                $f = $this->analizarAumento($f, $existentes[$clave] ?? null, $variasUbicaciones);
+                $ids = $existentes[$clave] ?? [];
+                if (count($ids) > 1) {
+                    $skus = Product::whereIn('id', $ids)->orderBy('id')->pluck('sku')->implode(', ');
+                    $filas[$i] = $this->error($f, 'Hay '.count($ids)." productos con ese nombre ({$skus}). Cambiales el nombre para distinguirlos o sumá el stock desde el producto.");
+
+                    continue;
+                }
+                $f = $this->analizarAumento($f, $ids[0] ?? null, $variasUbicaciones);
                 if ($f['estado'] === ImportRow::AUMENTO) {
                     if (isset($aumentados[$f['product_id']])) {
                         $f = $this->error($f, 'Aumento repetido del mismo producto: sumalos en una sola fila.');
@@ -92,7 +99,7 @@ class ProductImportService
                 $f['estado'] = ImportRow::EXISTE;
                 $f['incluir'] = false;
                 $f['era_existe'] = true;
-                $f['product_id'] = $existentes[$clave];
+                $f['product_id'] = $existentes[$clave][0];
                 $f['mensajes'][] = 'Ya existe en el sistema; no se crea.';
                 $filas[$i] = $f;
 
@@ -119,12 +126,12 @@ class ProductImportService
         return Str::of($texto)->ascii()->lower()->squish()->toString();
     }
 
-    /** @return array<string,int> nombre normalizado => id */
+    /** @return array<string,list<int>> nombre normalizado => ids (puede haber varios con el mismo nombre) */
     private function nombresExistentes(): array
     {
         $mapa = [];
         foreach (Product::query()->pluck('name', 'id') as $id => $nombre) {
-            $mapa[$this->normalizar($nombre)] = $id;
+            $mapa[$this->normalizar($nombre)][] = (int) $id;
         }
 
         return $mapa;
