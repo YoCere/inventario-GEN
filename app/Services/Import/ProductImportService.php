@@ -145,7 +145,11 @@ class ProductImportService
         if (isset($variasUbicaciones[$productId])) {
             return $this->error($f, 'Tiene stock en varias ubicaciones: sumalo desde Compras o Ubicaciones.');
         }
-        if (! $this->esEnteroNoNegativo($f['incremento']) || (int) $f['incremento'] === 0) {
+        $f = $this->revisarSeparadores($f, ['incremento', 'precio_compra', 'precio_venta']);
+        if ($f['estado'] === ImportRow::ERROR) {
+            return $f;
+        }
+        if (! $this->esEnteroNoNegativo($f['incremento']) || $this->entero($f['incremento']) === 0) {
             return $this->error($f, 'El aumento de stock tiene que ser un número entero mayor a 0.');
         }
         if ($this->flotante($f['incremento']) > self::MAX_CANTIDAD) {
@@ -169,6 +173,10 @@ class ProductImportService
 
     private function validarNumeros(array $f): array
     {
+        $f = $this->revisarSeparadores($f, ['precio_compra', 'precio_venta', 'stock', 'stock_minimo']);
+        if ($f['estado'] === ImportRow::ERROR) {
+            return $f;
+        }
         foreach (['precio_compra', 'precio_venta'] as $campo) {
             if (! $this->esMontoValido($f[$campo])) {
                 return $this->error($f, "Falta o no es válido el {$this->etiqueta($campo)}.");
@@ -190,8 +198,6 @@ class ProductImportService
             return $this->error($f, 'El stock mínimo tiene que ser un número entero.');
         } elseif ($this->flotante($f['stock_minimo']) > self::MAX_CANTIDAD) {
             return $this->error($f, 'El stock mínimo es demasiado grande (máximo '.number_format(self::MAX_CANTIDAD, 0, ',', '.').').');
-        } else {
-            $f['stock_minimo'] = (int) $f['stock_minimo'];
         }
         if ($this->flotante($f['precio_compra']) > $this->flotante($f['precio_venta'])) {
             $f['mensajes'][] = 'El precio de compra es mayor que el de venta: revisalo.';
@@ -283,17 +289,30 @@ class ProductImportService
         return is_numeric($v) && (float) $v >= 0;
     }
 
-    /** Excel en español escribe "12,50": coma decimal (si no hay punto) → punto. */
+    /** Punto de miles y coma decimal, como se escribe en Bolivia. Los números reales no se tocan. */
     private function decimal(mixed $v): mixed
     {
-        if (is_string($v)) {
-            $v = trim($v);
-            if (str_contains($v, ',') && ! str_contains($v, '.')) {
-                $v = str_replace(',', '.', $v);
-            }
+        if (! is_string($v)) {
+            return $v;
+        }
+        $v = trim($v);
+        if (preg_match('/^[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/', $v)) {        // 1.000 · 1.234,50
+            return str_replace(',', '.', str_replace('.', '', $v));
+        }
+        if (preg_match('/^[1-9]\d{0,2}(,\d{3})+\.\d+$/', $v)) {           // 1,234.50
+            return str_replace(',', '', $v);
+        }
+        if (str_contains($v, ',') && ! str_contains($v, '.')) {           // 12,50
+            return str_replace(',', '.', $v);
         }
 
         return $v;
+    }
+
+    /** "1,000" puede ser mil o uno: no se adivina. */
+    private function esAmbiguo(mixed $v): bool
+    {
+        return is_string($v) && preg_match('/^[1-9]\d{0,2}(,\d{3})+$/', trim($v)) === 1;
     }
 
     private function flotante(mixed $v): float
@@ -301,9 +320,31 @@ class ProductImportService
         return (float) $this->decimal($v);
     }
 
+    private function entero(mixed $v): int
+    {
+        return (int) $this->flotante($v);
+    }
+
     private function esEnteroNoNegativo(mixed $v): bool
     {
+        $v = $this->decimal($v);
+
         return is_numeric($v) && (float) $v >= 0 && floor((float) $v) == (float) $v;
+    }
+
+    /** Error si un número es ambiguo; aviso si se interpretó un separador de miles. No cambia el valor de la fila. */
+    private function revisarSeparadores(array $f, array $campos): array
+    {
+        foreach ($campos as $campo) {
+            if ($this->esAmbiguo($f[$campo])) {
+                return $this->error($f, "No queda claro si «{$f[$campo]}» es mil o uno: escribilo sin separador.");
+            }
+            if (is_string($f[$campo]) && preg_match('/^[1-9]\d{0,2}([.,]\d{3})+([.,]\d+)?$/', trim($f[$campo]))) {
+                $f['mensajes'][] = "«{$f[$campo]}» se leyó como ".$this->decimal($f[$campo]).'.';
+            }
+        }
+
+        return $f;
     }
 
     private function etiqueta(string $campo): string
@@ -368,13 +409,13 @@ class ProductImportService
                     name: $f['nombre'],
                     purchase_price: $this->centavos($f['precio_compra']),
                     selling_price: $this->centavos($f['precio_venta']),
-                    quantity: (int) $f['stock'],
-                    min_stock: (int) $f['stock_minimo'],
+                    quantity: $this->entero($f['stock']),
+                    min_stock: $this->entero($f['stock_minimo']),
                     is_active: true,
                     description: null,
                     notes: 'Importado'.($f['ref'] !== '' ? " ({$f['ref']})" : '').'.',
                 ));
-                $efectos['creados'][] = ['product_id' => $producto->id, 'quantity' => (int) $f['stock']];
+                $efectos['creados'][] = ['product_id' => $producto->id, 'quantity' => $this->entero($f['stock'])];
             }
 
             return ProductImportBatch::create([
@@ -399,7 +440,7 @@ class ProductImportService
         $p = Product::lockForUpdate()->with('stocks')->findOrFail($f['product_id']);
         $antes = ['quantity' => (int) $p->quantity, 'purchase_price' => (int) $p->purchase_price, 'selling_price' => (int) $p->selling_price];
         $despues = [
-            'quantity' => $antes['quantity'] + (int) $f['incremento'],
+            'quantity' => $antes['quantity'] + $this->entero($f['incremento']),
             'purchase_price' => $this->tiene($f['precio_compra']) ? $this->centavos($f['precio_compra']) : $antes['purchase_price'],
             'selling_price' => $this->tiene($f['precio_venta']) ? $this->centavos($f['precio_venta']) : $antes['selling_price'],
         ];
