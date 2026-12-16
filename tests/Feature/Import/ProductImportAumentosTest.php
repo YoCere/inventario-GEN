@@ -153,4 +153,45 @@ class ProductImportAumentosTest extends TestCase
         $this->expectException(\App\Services\Import\ImportException::class);
         $this->svc()->apply($filas, $this->user, 'x');
     }
+
+    public function test_desmarcar_un_aumento_repetido_destraba_el_otro(): void
+    {
+        $this->svc()->apply($this->filas([$this->crear('Cintos', ['stock' => 1])]), $this->user, 'a');
+        $aumento = fn (int $n) => ['accion' => ImportRow::AUMENTAR, 'nombre' => 'Cintos', 'incremento' => $n];
+        $filas = $this->filas([$aumento(5), $aumento(8)]);
+        $this->assertSame(ImportRow::ERROR, $filas[1]['estado']);
+
+        $filas[0]['incluir'] = false;
+        $filas = $this->svc()->analyze($filas);
+
+        $this->assertSame(ImportRow::AUMENTO, $filas[1]['estado']);
+        $this->svc()->apply($filas, $this->user, 'b');
+        $this->assertSame(9, (int) Product::sole()->quantity);
+    }
+
+    public function test_aumento_repetido_sobre_un_alta_del_archivo_tambien_se_detecta_y_se_destraba(): void
+    {
+        $aumento = fn (int $n) => ['accion' => ImportRow::AUMENTAR, 'nombre' => 'Cinto', 'incremento' => $n];
+        $filas = $this->filas([$this->crear('Cinto', ['stock' => 1]), $aumento(5), $aumento(8)]);
+        $this->assertSame(ImportRow::AUMENTO, $filas[1]['estado']);
+        $this->assertSame(ImportRow::ERROR, $filas[2]['estado']);
+
+        $filas[1]['incluir'] = false;
+        $filas = $this->svc()->analyze($filas);
+        $this->assertSame(ImportRow::AUMENTO, $filas[2]['estado']);
+        $this->svc()->apply($filas, $this->user, 'b');
+        $this->assertSame(9, (int) Product::sole()->quantity);
+    }
+
+    public function test_un_aumento_en_error_no_cuenta_como_el_primero(): void
+    {
+        $this->svc()->apply($this->filas([$this->crear('Cintos', ['stock' => 1])]), $this->user, 'a');
+        $filas = $this->filas([
+            ['accion' => ImportRow::AUMENTAR, 'nombre' => 'Cintos', 'incremento' => 'abc'],
+            ['accion' => ImportRow::AUMENTAR, 'nombre' => 'Cintos', 'incremento' => 8],
+        ]);
+
+        $this->assertSame(ImportRow::ERROR, $filas[0]['estado']);
+        $this->assertSame(ImportRow::AUMENTO, $filas[1]['estado']);
+    }
 }
