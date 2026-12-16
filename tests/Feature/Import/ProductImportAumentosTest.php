@@ -100,6 +100,19 @@ class ProductImportAumentosTest extends TestCase
         $this->assertSame(ImportRow::ERROR, $conError[1]['estado']);
     }
 
+    public function test_los_mensajes_de_un_aumento_sobre_altas_del_archivo_explican_el_motivo(): void
+    {
+        $aumento = ['accion' => ImportRow::AUMENTAR, 'nombre' => 'Cinto', 'incremento' => 5];
+
+        $repetida = $this->filas([$this->crear('Cinto'), $this->crear('Cinto'), $aumento]);
+        $desmarcada = $this->filas([$this->crear('Cinto', ['incluir' => false]), $aumento]);
+        $conError = $this->filas([$this->crear('Cinto', ['precio_venta' => 'abc']), $aumento]);
+
+        $this->assertStringContainsString('El archivo crea varios productos con ese nombre', implode(' ', $repetida[2]['mensajes']));
+        $this->assertStringContainsString('está desmarcada o tiene errores', implode(' ', $desmarcada[1]['mensajes']));
+        $this->assertStringContainsString('está desmarcada o tiene errores', implode(' ', $conError[1]['mensajes']));
+    }
+
     public function test_analyze_conserva_el_orden_y_el_aumento_queda_como_aumento(): void
     {
         $filas = $this->filas([
