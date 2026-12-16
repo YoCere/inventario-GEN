@@ -55,71 +55,95 @@ class ProductImportService
         $variasUbicaciones = $this->productosConVariasUbicaciones();
         $vistos = [];
         $aumentados = [];
+        $nuevos = [];     // clave => altas del archivo que sí se van a crear (incluidas y sin error)
+        $altasEnArchivo = []; // clave => altas del archivo, valgan o no
 
-        foreach ($filas as $i => $f) {
-            // Una fila manipulada desde el navegador (claves faltantes, arrays) no debe reventar.
-            $f = ImportRow::make(is_array($f) ? $f : []);
-            $eraExiste = $f['era_existe'];
-            $f['era_existe'] = false;
-            if ($eraExiste) {
-                $f['incluir'] = true; // la renombraron: si sigue existiendo, abajo se vuelve a excluir
-            }
-            $nombre = trim((string) $f['nombre']);
-            $clave = $this->normalizar($nombre);
+        // Primero las altas y después los aumentos (así un aumento ve el alta aunque venga antes
+        // en el archivo). Los índices no cambian: las filas salen en el orden original.
+        foreach ([false, true] as $pasadaDeAumentos) {
+            foreach ($filas as $i => $f) {
+                if ((is_array($f) && ($f['accion'] ?? null) === ImportRow::AUMENTAR) !== $pasadaDeAumentos) {
+                    continue;
+                }
+                // Una fila manipulada desde el navegador (claves faltantes, arrays) no debe reventar.
+                $f = ImportRow::make(is_array($f) ? $f : []);
+                $eraExiste = $f['era_existe'];
+                $f['era_existe'] = false;
+                if ($eraExiste) {
+                    $f['incluir'] = true; // la renombraron: si sigue existiendo, abajo se vuelve a excluir
+                }
+                $nombre = trim((string) $f['nombre']);
+                $clave = $this->normalizar($nombre);
 
-            if ($nombre === '') {
-                $filas[$i] = $this->error($f, 'Falta el nombre.');
-
-                continue;
-            }
-            if (mb_strlen($nombre) > self::MAX_TEXTO) {
-                $filas[$i] = $this->error($f, 'El nombre es demasiado largo (máximo '.self::MAX_TEXTO.' caracteres).');
-
-                continue;
-            }
-
-            if ($f['accion'] === ImportRow::AUMENTAR) {
-                $ids = $existentes[$clave] ?? [];
-                if (count($ids) > 1) {
-                    $skus = Product::whereIn('id', $ids)->orderBy('id')->pluck('sku')->implode(', ');
-                    $filas[$i] = $this->error($f, 'Hay '.count($ids)." productos con ese nombre ({$skus}). Cambiales el nombre para distinguirlos o sumá el stock desde el producto.");
+                if ($nombre === '') {
+                    $filas[$i] = $this->error($f, 'Falta el nombre.');
 
                     continue;
                 }
-                $f = $this->analizarAumento($f, $ids[0] ?? null, $variasUbicaciones);
-                if ($f['estado'] === ImportRow::AUMENTO) {
-                    if (isset($aumentados[$f['product_id']])) {
-                        $f = $this->error($f, 'Aumento repetido del mismo producto: sumalos en una sola fila.');
+                if (mb_strlen($nombre) > self::MAX_TEXTO) {
+                    $filas[$i] = $this->error($f, 'El nombre es demasiado largo (máximo '.self::MAX_TEXTO.' caracteres).');
+
+                    continue;
+                }
+
+                if ($f['accion'] === ImportRow::AUMENTAR) {
+                    $ids = $existentes[$clave] ?? [];
+                    if (count($ids) > 1) {
+                        $skus = Product::whereIn('id', $ids)->orderBy('id')->pluck('sku')->implode(', ');
+                        $filas[$i] = $this->error($f, 'Hay '.count($ids)." productos con ese nombre ({$skus}). Cambiales el nombre para distinguirlos o sumá el stock desde el producto.");
+
+                        continue;
                     }
-                    $aumentados[$f['product_id'] ?? 0] = true;
+                    $enElArchivo = $ids === [] ? ($nuevos[$clave] ?? 0) : 0;
+                    if ($ids === [] && $enElArchivo > 1) {
+                        $filas[$i] = $this->error($f, 'El archivo crea varios productos con ese nombre: poné el stock en cada uno.');
+
+                        continue;
+                    }
+                    $f = $this->analizarAumento($f, $ids[0] ?? null, $variasUbicaciones, $ids === [] && $enElArchivo === 1);
+                    if ($f['estado'] === ImportRow::ERROR && $ids === [] && $enElArchivo === 0 && isset($altasEnArchivo[$clave])) {
+                        $f['mensajes'][] = 'El alta de ese producto en este archivo está desmarcada o tiene errores.';
+                    }
+                    if ($f['estado'] === ImportRow::AUMENTO && $f['incluir']) {
+                        $dueno = $f['product_id'] ?? "nuevo:{$clave}";
+                        if (isset($aumentados[$dueno])) {
+                            $f = $this->error($f, 'Aumento repetido del mismo producto: sumalos en una sola fila.');
+                        } else {
+                            $aumentados[$dueno] = true;
+                        }
+                    }
+                    $filas[$i] = $f;
+
+                    continue;
+                }
+
+                if (isset($vistos[$clave])) {
+                    $f['mensajes'][] = "El nombre se repite en el archivo; se crea igual (corregilo después si es otro modelo).";
+                } elseif (isset($existentes[$clave])) {
+                    $f['estado'] = ImportRow::EXISTE;
+                    $f['incluir'] = false;
+                    $f['era_existe'] = true;
+                    $f['product_id'] = $existentes[$clave][0];
+                    $f['mensajes'][] = 'Ya existe en el sistema; no se crea.';
+                    $filas[$i] = $f;
+
+                    continue;
+                }
+                $vistos[$clave] = true;
+                $altasEnArchivo[$clave] = ($altasEnArchivo[$clave] ?? 0) + 1;
+
+                $f = $this->validarNumeros($f);
+                $f = $this->resolverUnidad($f);
+                $f = $this->resolverCategoria($f);
+
+                if ($f['estado'] !== ImportRow::ERROR && $f['mensajes'] !== []) {
+                    $f['estado'] = ImportRow::AVISO;
+                }
+                if ($f['incluir'] && $f['estado'] !== ImportRow::ERROR) {
+                    $nuevos[$clave] = ($nuevos[$clave] ?? 0) + 1;
                 }
                 $filas[$i] = $f;
-
-                continue;
             }
-
-            if (isset($vistos[$clave])) {
-                $f['mensajes'][] = "El nombre se repite en el archivo; se crea igual (corregilo después si es otro modelo).";
-            } elseif (isset($existentes[$clave])) {
-                $f['estado'] = ImportRow::EXISTE;
-                $f['incluir'] = false;
-                $f['era_existe'] = true;
-                $f['product_id'] = $existentes[$clave][0];
-                $f['mensajes'][] = 'Ya existe en el sistema; no se crea.';
-                $filas[$i] = $f;
-
-                continue;
-            }
-            $vistos[$clave] = true;
-
-            $f = $this->validarNumeros($f);
-            $f = $this->resolverUnidad($f);
-            $f = $this->resolverCategoria($f);
-
-            if ($f['estado'] !== ImportRow::ERROR && $f['mensajes'] !== []) {
-                $f['estado'] = ImportRow::AVISO;
-            }
-            $filas[$i] = $f;
         }
 
         return array_values($filas);
@@ -149,12 +173,13 @@ class ProductImportService
             ->havingRaw('count(*) > 1')->pluck('product_id')->mapWithKeys(fn ($id) => [(int) $id => true])->all();
     }
 
-    private function analizarAumento(array $f, ?int $productId, array $variasUbicaciones = []): array
+    /** $sobreAltaNueva: el producto todavía no existe, lo crea otra fila de este mismo archivo. */
+    private function analizarAumento(array $f, ?int $productId, array $variasUbicaciones = [], bool $sobreAltaNueva = false): array
     {
-        if ($productId === null) {
+        if ($productId === null && ! $sobreAltaNueva) {
             return $this->error($f, 'No existe un producto con ese nombre para aumentarle stock.');
         }
-        if (isset($variasUbicaciones[$productId])) {
+        if ($productId !== null && isset($variasUbicaciones[$productId])) {
             return $this->error($f, 'Tiene stock en varias ubicaciones: sumalo desde Compras o Ubicaciones.');
         }
         $f = $this->revisarSeparadores($f, ['incremento', 'precio_compra', 'precio_venta']);
@@ -179,6 +204,9 @@ class ProductImportService
         }
         $f['product_id'] = $productId;
         $f['estado'] = ImportRow::AUMENTO;
+        if ($sobreAltaNueva) {
+            $f['mensajes'][] = 'Se suma al producto nuevo de este archivo.';
+        }
 
         return $f;
     }
@@ -425,10 +453,11 @@ class ProductImportService
             }
             $efectos = ['creados' => [], 'aumentos' => [], 'categorias' => []];
 
+            $creadoPorNombre = [];
+            $aumentosEnAltas = 0;
+            // Primero se crea y después se aumenta: un aumento puede ser sobre un alta de este archivo.
             foreach ($incluidas as $f) {
                 if ($f['accion'] === ImportRow::AUMENTAR) {
-                    $efectos['aumentos'][] = $this->aplicarAumento($f);
-
                     continue;
                 }
                 $categoria = $this->categoriaExistente($f['categoria']);
@@ -452,6 +481,26 @@ class ProductImportService
                     notes: 'Importado'.($f['ref'] !== '' ? " ({$f['ref']})" : '').'.',
                 ));
                 $efectos['creados'][] = ['product_id' => $producto->id, 'quantity' => $this->entero($f['stock'])];
+                $creadoPorNombre[$this->normalizar($f['nombre'])] = array_key_last($efectos['creados']);
+            }
+            foreach ($incluidas as $f) {
+                if ($f['accion'] !== ImportRow::AUMENTAR) {
+                    continue;
+                }
+                if ($f['product_id'] !== null) {
+                    $efectos['aumentos'][] = $this->aplicarAumento($f);
+
+                    continue;
+                }
+                // Aumento sobre un producto creado arriba: se suma a su registro (no a «aumentos»)
+                // para que Deshacer siga viendo el mismo stock que dejó la importación.
+                $idx = $creadoPorNombre[$this->normalizar($f['nombre'])] ?? null;
+                if ($idx === null) {
+                    throw new ImportException('Hay filas con errores. Corregilas o desmarcalas.', ["«{$f['nombre']}»: no se encontró el producto nuevo al que sumarle stock."]);
+                }
+                $resultado = $this->aplicarAumento($f, $efectos['creados'][$idx]['product_id']);
+                $efectos['creados'][$idx]['quantity'] = $resultado['despues']['quantity'];
+                $aumentosEnAltas++;
             }
 
             return ProductImportBatch::create([
@@ -460,7 +509,7 @@ class ProductImportService
                 'status' => ProductImportBatch::APLICADO,
                 'summary' => [
                     'creados' => count($efectos['creados']),
-                    'aumentos' => count($efectos['aumentos']),
+                    'aumentos' => count($efectos['aumentos']) + $aumentosEnAltas,
                     'categorias_nuevas' => count($efectos['categorias']),
                     'omitidos' => count($filas) - count($incluidas),
                 ],
@@ -470,10 +519,10 @@ class ProductImportService
     }
 
     /** Mismo camino que editar el producto en el formulario: stock actual + incremento. */
-    private function aplicarAumento(array $f): array
+    private function aplicarAumento(array $f, ?int $productId = null): array
     {
         // lockForUpdate: bajo REPEATABLE READ evita sumar sobre una foto vieja y pisar ventas concurrentes.
-        $p = Product::lockForUpdate()->with('stocks')->findOrFail($f['product_id']);
+        $p = Product::lockForUpdate()->with('stocks')->findOrFail($productId ?? $f['product_id']);
         $antes = ['quantity' => (int) $p->quantity, 'purchase_price' => (int) $p->purchase_price, 'selling_price' => (int) $p->selling_price];
         $despues = [
             'quantity' => $antes['quantity'] + $this->entero($f['incremento']),

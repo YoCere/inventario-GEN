@@ -68,4 +68,89 @@ class ProductImportAumentosTest extends TestCase
         $this->assertSame(ImportRow::EXISTE, $f['estado']);
         $this->assertSame(Product::orderBy('id')->value('id'), $f['product_id']);
     }
+
+    public function test_aumento_sobre_un_producto_del_mismo_archivo_en_cualquier_orden(): void
+    {
+        foreach ([false, true] as $aumentoPrimero) {
+            $nombre = $aumentoPrimero ? 'Cinto B' : 'Cinto A';
+            $filas = [$this->crear($nombre, ['stock' => 10]), ['accion' => ImportRow::AUMENTAR, 'nombre' => $nombre, 'incremento' => 5]];
+
+            $lote = $this->svc()->apply($this->filas($aumentoPrimero ? array_reverse($filas) : $filas), $this->user, 'x');
+
+            $this->assertSame(15, (int) Product::where('name', $nombre)->sole()->quantity);
+            $this->assertSame(1, $lote->summary['aumentos']);
+            $this->assertSame([], $lote->effects['aumentos'], 'Va en el registro del producto creado.');
+            $this->assertSame(15, $lote->effects['creados'][0]['quantity']);
+
+            $this->svc()->undo($lote, $this->user);
+            $this->assertSame(0, Product::where('name', $nombre)->count(), 'El lote se tiene que poder deshacer.');
+        }
+    }
+
+    public function test_aumento_de_un_alta_desmarcada_o_repetida_es_error(): void
+    {
+        $aumento = ['accion' => ImportRow::AUMENTAR, 'nombre' => 'Cinto', 'incremento' => 5];
+
+        $desmarcada = $this->filas([$this->crear('Cinto', ['incluir' => false]), $aumento]);
+        $repetida = $this->filas([$this->crear('Cinto'), $this->crear('Cinto'), $aumento]);
+        $conError = $this->filas([$this->crear('Cinto', ['precio_venta' => 'abc']), $aumento]);
+
+        $this->assertSame(ImportRow::ERROR, $desmarcada[1]['estado']);
+        $this->assertSame(ImportRow::ERROR, $repetida[2]['estado']);
+        $this->assertSame(ImportRow::ERROR, $conError[1]['estado']);
+    }
+
+    public function test_analyze_conserva_el_orden_y_el_aumento_queda_como_aumento(): void
+    {
+        $filas = $this->filas([
+            ['accion' => ImportRow::AUMENTAR, 'nombre' => 'Cinto', 'incremento' => 5],
+            $this->crear('Otro'),
+            $this->crear('Cinto'),
+        ]);
+
+        $this->assertSame(['Cinto', 'Otro', 'Cinto'], array_column($filas, 'nombre'));
+        $this->assertSame(ImportRow::AUMENTO, $filas[0]['estado']);
+        $this->assertNull($filas[0]['product_id']);
+        $this->assertSame($filas, $this->svc()->analyze($filas), 'Re-analizar da lo mismo.');
+    }
+
+    public function test_un_producto_que_ya_existe_tiene_prioridad_sobre_el_alta_del_archivo(): void
+    {
+        $this->svc()->apply($this->filas([$this->crear('Cinto', ['stock' => 1])]), $this->user, 'a');
+
+        $filas = $this->filas([$this->crear('Cinto'), ['accion' => ImportRow::AUMENTAR, 'nombre' => 'Cinto', 'incremento' => 5]]);
+
+        $this->assertSame(ImportRow::EXISTE, $filas[0]['estado']);
+        $this->assertSame(ImportRow::AUMENTO, $filas[1]['estado']);
+        $this->assertSame(Product::sole()->id, $filas[1]['product_id']);
+        $lote = $this->svc()->apply($filas, $this->user, 'b');
+        $this->assertSame(6, (int) Product::sole()->quantity);
+        $this->assertCount(1, $lote->effects['aumentos']);
+    }
+
+    public function test_el_aumento_sobre_un_alta_nueva_aplica_precios_y_se_deshace(): void
+    {
+        $lote = $this->svc()->apply($this->filas([
+            $this->crear('Cinto', ['stock' => 10, 'precio_venta' => 100]),
+            ['accion' => ImportRow::AUMENTAR, 'nombre' => 'Cinto', 'incremento' => 5, 'precio_venta' => 120, 'precio_compra' => 60],
+        ]), $this->user, 'x');
+
+        $p = Product::with('stocks')->sole();
+        $this->assertSame(15, (int) $p->quantity);
+        $this->assertSame(15, (int) $p->stocks->sum('quantity'));
+        $this->assertSame(12000, (int) $p->selling_price);
+        $this->assertSame(6000, (int) $p->purchase_price);
+
+        $this->svc()->undo($lote, $this->user);
+        $this->assertSame(0, Product::count());
+    }
+
+    public function test_apply_revalida_si_el_alta_se_desmarca_despues_del_analisis(): void
+    {
+        $filas = $this->filas([$this->crear('Cinto'), ['accion' => ImportRow::AUMENTAR, 'nombre' => 'Cinto', 'incremento' => 5]]);
+        $filas[0]['incluir'] = false;
+
+        $this->expectException(\App\Services\Import\ImportException::class);
+        $this->svc()->apply($filas, $this->user, 'x');
+    }
 }

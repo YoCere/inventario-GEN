@@ -181,4 +181,16 @@ class ImportarProductosJsonTest extends TestCase
         $this->escribirJson([], [['nombre' => 'Cintos A', 'incremento_stock' => 0]]);
         $this->importar()->expectsOutputToContain('mayor a 0')->assertSuccessful();
     }
+
+    public function test_el_comando_aplica_un_aumento_sobre_un_producto_del_mismo_archivo(): void
+    {
+        $this->escribirJson(
+            [$this->fila(1, 'Cintos repujados', ['stock' => 10])],
+            [['numero_audio' => 2, 'nombre' => 'Cintos repujados', 'incremento_stock' => 5]],
+        );
+
+        $this->importar()->assertSuccessful();
+
+        $this->assertSame(15, (int) Product::sole()->quantity);
+    }
 }
