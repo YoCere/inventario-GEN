@@ -6,10 +6,12 @@ use App\Models\ProductImportBatch;
 use App\Models\Unit;
 use App\Services\Import\ImportException;
 use App\Services\Import\ImportRow;
+use App\Services\Import\ImportYaGuardada;
 use App\Services\Import\ProductImportService;
 use App\Services\Import\Readers\InventoryJsonReader;
 use App\Services\Import\Readers\SpreadsheetReader;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -33,6 +35,8 @@ class ProductImport extends Component
     public array $errores = [];             // detalle cuando no se pudo aplicar
     #[Locked]
     public ?int $loteId = null;
+    #[Locked]
+    public string $intento = '';            // identifica esta revisión: confirmarla dos veces no guarda dos veces
 
     public function mount(): void
     {
@@ -79,6 +83,7 @@ class ProductImport extends Component
         $this->nombreArchivo = $this->archivo->getClientOriginalName();
         $this->filas = $servicio->analyze($filas);
         $this->errores = [];
+        $this->intento = (string) Str::uuid();
         $this->soloProblemas = count($this->filas) > 200;
         $this->paso = 'revisar';
     }
@@ -115,11 +120,16 @@ class ProductImport extends Component
         }
 
         try {
-            $lote = $servicio->apply($this->filas, auth()->user(), $this->nombreArchivo ?: 'archivo');
+            $lote = $servicio->apply($this->filas, auth()->user(), $this->nombreArchivo ?: 'archivo', $this->intento);
             $this->loteId = $lote->id;
             $this->paso = 'listo';
             $this->errores = [];
-            $this->dispatch('toast', message: "Listo: {$lote->summary['creados']} productos creados.", type: 'success');
+            $this->dispatch('toast', message: $this->resumenFinal($lote), type: 'success');
+        } catch (ImportYaGuardada $e) {
+            // Reintento de la misma revisión (se cortó la conexión): ya estaba guardada.
+            $this->loteId = $e->lote->id;
+            $this->paso = 'listo';
+            $this->errores = [];
         } catch (ImportException $e) {
             $this->errores = array_merge([$e->getMessage()], $e->detalles);
             $this->filas = $servicio->analyze($this->filas);
@@ -165,7 +175,26 @@ class ProductImport extends Component
     {
         $this->autorizar();
         $this->reset(['archivo', 'nombreArchivo', 'filas', 'errores', 'loteId', 'soloProblemas']);
+        $this->intento = (string) Str::uuid();
         $this->paso = 'subir';
+    }
+
+    /** «2 creados, 1 aumento, 3 omitidos»: solo lo que no es cero. */
+    private function resumenFinal(ProductImportBatch $lote): string
+    {
+        $s = $lote->summary;
+        $partes = [];
+        if (($s['creados'] ?? 0) > 0) {
+            $partes[] = $s['creados'].($s['creados'] === 1 ? ' creado' : ' creados');
+        }
+        if (($s['aumentos'] ?? 0) > 0) {
+            $partes[] = $s['aumentos'].($s['aumentos'] === 1 ? ' aumento' : ' aumentos');
+        }
+        if (($s['omitidos'] ?? 0) > 0) {
+            $partes[] = $s['omitidos'].($s['omitidos'] === 1 ? ' omitido' : ' omitidos');
+        }
+
+        return 'Listo: '.($partes === [] ? 'sin cambios' : implode(', ', $partes)).'.';
     }
 
     public function render()

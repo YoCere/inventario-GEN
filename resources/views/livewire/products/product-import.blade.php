@@ -25,14 +25,22 @@
 
     {{-- 2. Revisar --}}
     @if($paso === 'revisar')
+        @php
+            $filasColl = collect($filas);
+            $aumentosIncluidos = $filasColl->filter(fn ($f) => $f['incluir'] && $f['estado'] === ImportRow::AUMENTO)->count();
+            $noSeImportan = $filasColl->filter(fn ($f) => ! $f['incluir'] && $f['estado'] !== ImportRow::EXISTE)->count();
+        @endphp
         <div class="bg-card rounded-lg border p-4 space-y-3">
             <div class="flex flex-wrap items-center gap-3 text-sm">
                 <span class="font-medium">{{ $nombreArchivo }}</span>
                 <span>✅ {{ $paraCrear }} para crear</span>
-                <span>➕ {{ $resumen[ImportRow::AUMENTO] ?? 0 }} aumentos</span>
+                <span>➕ {{ $aumentosIncluidos }} aumentos</span>
                 <span>⚠️ {{ $resumen[ImportRow::AVISO] ?? 0 }} con avisos</span>
                 <span class="text-red-600">❌ {{ $resumen[ImportRow::ERROR] ?? 0 }} con errores</span>
                 <span>⏭️ {{ $resumen[ImportRow::EXISTE] ?? 0 }} ya existen</span>
+                @if($noSeImportan > 0)
+                    <span class="text-amber-700">No se importan: {{ $noSeImportan }}</span>
+                @endif
                 <label class="ml-auto flex items-center gap-1">
                     <input type="checkbox" wire:model.live="soloProblemas"> Ver solo con problemas
                 </label>
@@ -55,7 +63,7 @@
                     </thead>
                     <tbody>
                     @foreach($filas as $i => $f)
-                        @continue($soloProblemas && in_array($f['estado'], [ImportRow::OK, ImportRow::AUMENTO], true))
+                        @continue($soloProblemas && $f['incluir'] && $f['mensajes'] === [] && in_array($f['estado'], [ImportRow::OK, ImportRow::AUMENTO], true))
                         <tr wire:key="fila-{{ $i }}" @class([
                             'border-t',
                             'bg-red-50' => $f['estado'] === ImportRow::ERROR,
@@ -74,7 +82,11 @@
                                         <option value="">(por defecto)</option>
                                         @foreach($unidades as $u)<option value="{{ $u->name }}">{{ $u->name }}</option>@endforeach
                                         @if($f['unidad'] && ! $unidades->contains('name', $f['unidad']))
-                                            <option value="{{ $f['unidad'] }}">{{ $f['unidad'] }} (no existe)</option>
+                                            @php
+                                                $reconocida = $unidades->firstWhere('id', $f['unit_id'] ?? null);
+                                                $noExiste = collect($f['mensajes'])->contains(fn ($m) => str_starts_with($m, 'No hay una unidad'));
+                                            @endphp
+                                            <option value="{{ $f['unidad'] }}">{{ $f['unidad'].($reconocida ? ' → '.$reconocida->name : ($noExiste ? ' (no existe)' : '')) }}</option>
                                         @endif
                                     </select>
                                 </td>
