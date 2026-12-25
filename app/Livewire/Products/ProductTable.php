@@ -67,7 +67,7 @@ final class ProductTable extends PowerGridComponent
             $query->where('selling_price', '<=', 0);
         }
         if ($this->onlyMissingPhoto) {
-            $query->whereDoesntHave('images');
+            $query->withoutPhoto();
         }
 
         return $query;

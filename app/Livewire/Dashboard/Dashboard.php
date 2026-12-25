@@ -83,6 +83,15 @@ class Dashboard extends Component
         $this->loadStats(app(DashboardStatsService::class));
     }
 
+    /** Rango elegido en el calendario: un solo viaje al servidor con las dos fechas. */
+    public function applyCustomRange(string $start, string $end): void
+    {
+        $this->dateFilter = DatePeriod::CUSTOM->value;
+        $this->customStartDate = $start;
+        $this->customEndDate = $end;
+        $this->loadStats(app(DashboardStatsService::class));
+    }
+
     public function updated(string $property): void
     {
         if (in_array($property, ['customStartDate', 'customEndDate'], true)

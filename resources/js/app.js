@@ -6,6 +6,7 @@ import "./bootstrap";
 import "./../../vendor/power-components/livewire-powergrid/dist/powergrid";
 import "./heic-converter";
 import * as MoneyInput from "./money-input";
+import "./dashboard-range-picker";
 
 // @ts-ignore
 window.TomSelect = TomSelect;

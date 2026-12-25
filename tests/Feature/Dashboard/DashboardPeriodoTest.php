@@ -146,6 +146,22 @@ class DashboardPeriodoTest extends TestCase
             ->assertSet('stats.sales_count', 2);
     }
 
+    public function test_calendario_aplica_el_rango_en_un_solo_paso(): void
+    {
+        $this->seedBoundarySales();
+
+        Livewire::actingAs($this->admin)->test(Dashboard::class)
+            ->assertSee('Elegir fechas')
+            ->assertDontSeeHtml('type="date"')
+            ->call('applyCustomRange', '2026-11-30', '2026-12-01')
+            ->assertSet('dateFilter', 'custom')
+            ->assertHasNoErrors()
+            ->assertSet('rangeLabel', '30 de noviembre al 1 de diciembre de 2026')
+            ->assertSet('stats.sales_count', 2)
+            ->call('applyCustomRange', '2026-12-01', '2026-11-30')
+            ->assertHasErrors('customRange');
+    }
+
     public function test_un_anio_exacto_es_valido(): void
     {
         $this->seedBoundarySales();

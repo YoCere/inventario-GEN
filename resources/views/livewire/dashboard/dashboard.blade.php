@@ -17,9 +17,17 @@
         </div>
 
         <div class="flex flex-col gap-2 lg:items-end">
-            <div class="flex items-center gap-2">
+            @php
+                $isCustom = $dateFilter === \App\Enums\DatePeriod::CUSTOM->value;
+                $todayIso = \App\Support\BusinessTime::todayString();
+            @endphp
+            {{-- Atajos + «Elegir fechas», que abre un calendario de rango (flatpickr). --}}
+            <div class="relative flex items-center gap-2"
+                 x-data="dashboardRangePicker({ maxDate: @js($todayIso), start: @js($customStartDate), end: @js($customEndDate) })"
+                 x-on:keydown.escape.window="close()" x-on:click.outside="close()">
                 <div class="flex flex-wrap gap-0.5 rounded-lg bg-muted p-1" role="group" aria-label="Período">
                     @foreach(\App\Livewire\Dashboard\Dashboard::PERIOD_OPTIONS as $period)
+                        @continue($period === \App\Enums\DatePeriod::CUSTOM)
                         <button type="button"
                                 wire:click="setPeriod('{{ $period->value }}')"
                                 aria-pressed="{{ $dateFilter === $period->value ? 'true' : 'false' }}"
@@ -27,28 +35,29 @@
                             {{ $period->label() }}
                         </button>
                     @endforeach
+                    <button type="button" x-on:click="toggle()" :aria-expanded="open"
+                            aria-pressed="{{ $isCustom ? 'true' : 'false' }}"
+                            class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors {{ $isCustom ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground' }}">
+                        <x-heroicon-o-calendar-days class="h-4 w-4" />
+                        Elegir fechas
+                    </button>
                 </div>
                 <x-heroicon-o-arrow-path wire:loading class="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+
+                {{-- Calendario: se marca el día de inicio y luego el de fin. --}}
+                <div x-show="open" x-cloak x-transition.opacity wire:ignore
+                     class="absolute right-0 top-full z-40 mt-2 w-[min(100vw-2rem,40rem)] rounded-lg border border-border bg-background p-3 shadow-lg sm:w-auto">
+                    <p class="mb-2 text-sm text-muted-foreground" x-text="hint"></p>
+                    <div x-ref="calendar" class="flex justify-center"></div>
+                    <div class="mt-2 flex justify-end">
+                        <button type="button" x-on:click="close()" class="h-9 rounded-md px-3 text-sm font-medium text-muted-foreground hover:bg-muted">Cerrar</button>
+                    </div>
+                </div>
             </div>
 
-            @if($dateFilter === 'custom')
-                @php $todayIso = \App\Support\BusinessTime::todayString(); @endphp
-                <div class="grid w-full grid-cols-2 gap-2 sm:w-auto">
-                    <label class="flex min-w-0 flex-col gap-1 text-xs font-medium text-muted-foreground">
-                        Desde
-                        <input type="date" wire:model.change="customStartDate" value="{{ $customStartDate }}" max="{{ $customEndDate ?: $todayIso }}"
-                               class="h-10 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:w-auto">
-                    </label>
-                    <label class="flex min-w-0 flex-col gap-1 text-xs font-medium text-muted-foreground">
-                        Hasta
-                        <input type="date" wire:model.change="customEndDate" value="{{ $customEndDate }}" min="{{ $customStartDate }}" max="{{ $todayIso }}"
-                               class="h-10 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:w-auto">
-                    </label>
-                </div>
-                @error('customRange')
-                    <p class="text-sm text-rose-700 dark:text-rose-400" role="alert">{{ $message }}</p>
-                @enderror
-            @endif
+            @error('customRange')
+                <p class="text-sm text-rose-700 dark:text-rose-400" role="alert">{{ $message }}</p>
+            @enderror
 
             <p class="text-sm text-muted-foreground">
                 Mostrando: <span class="font-medium text-foreground">{{ $rangeLabel }}</span>
