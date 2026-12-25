@@ -184,10 +184,11 @@ class BusinessDayBoundaryTest extends TestCase
 
         $this->sellFromPos();
 
-        $weekSales = Livewire::actingAs($this->admin)->test(Dashboard::class)->get('weekSales');
+        $bars = Livewire::actingAs($this->admin)->test(Dashboard::class)->get('chartBars');
 
-        $this->assertSame(10000, (int) $weekSales[self::LOCAL_DAY]);
-        $this->assertArrayNotHasKey(self::UTC_DAY, $weekSales, 'El día UTC no debería existir en la serie local.');
+        $this->assertSame(10000, (int) $bars[self::LOCAL_DAY]['total']);
+        $this->assertTrue($bars[self::LOCAL_DAY]['is_current']);
+        $this->assertArrayNotHasKey(self::UTC_DAY, $bars, 'El día UTC no debería existir en la serie local.');
     }
 
     public function test_al_dia_siguiente_la_venta_nocturna_ya_no_cuenta_como_hoy(): void
