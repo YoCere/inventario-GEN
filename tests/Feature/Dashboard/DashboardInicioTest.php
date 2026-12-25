@@ -55,7 +55,7 @@ class DashboardInicioTest extends TestCase
             ->assertSeeText('Registrar compra')
             ->assertSeeText('Registrar gasto')
             ->assertSeeText('Nuevo producto')
-            ->assertSeeText('Esta semana')
+            ->assertSeeText('Últimos 7 días')
             ->assertDontSeeText('Porcentajes');
     }
 
@@ -99,7 +99,7 @@ class DashboardInicioTest extends TestCase
             ->assertSeeText('2 ventas');
 
         $this->assertSame(20000.0, $component->instance()->averageTicket);
-        $this->assertCount(7, $component->get('weekSales'));
+        $this->assertCount(7, $component->get('chartBars'));
     }
 
     public function test_selector_de_periodo_ignora_valores_invalidos(): void

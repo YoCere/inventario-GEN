@@ -68,10 +68,10 @@ class UnitForm extends Component
         try {
             if ($this->isEditing && $this->unit) {
                 $service->updateUnit($this->unit, $data);
-                $message = 'Unidad actualizada correctamente.';
+                $message = 'Forma de venta actualizada correctamente.';
             } else {
                 $service->createUnit($data);
-                $message = 'Unidad creada correctamente.';
+                $message = 'Forma de venta creada correctamente.';
             }
 
             $this->dispatch('close-modal', name: 'unit-form-modal');

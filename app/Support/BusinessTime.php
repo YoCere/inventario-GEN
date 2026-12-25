@@ -187,6 +187,8 @@ class BusinessTime
         return match ($period) {
             'today'      => [$now->copy()->startOfDay(), $now->copy()->endOfDay()],
             'yesterday'  => [$now->copy()->subDay()->startOfDay(), $now->copy()->subDay()->endOfDay()],
+            // Hoy y los 6 días anteriores: 7 días locales completos.
+            'last_7_days' => [$now->copy()->subDays(6)->startOfDay(), $now->copy()->endOfDay()],
             'this_week'  => [$now->copy()->startOfWeek(), $now->copy()->endOfWeek()],
             'last_week'  => [$now->copy()->subWeek()->startOfWeek(), $now->copy()->subWeek()->endOfWeek()],
             'this_month' => [$now->copy()->startOfMonth(), $now->copy()->endOfMonth()],
@@ -196,6 +198,7 @@ class BusinessTime
                 $now->copy()->subMonthNoOverflow()->startOfMonth(),
                 $now->copy()->subMonthNoOverflow()->endOfMonth(),
             ],
+            'this_year'  => [$now->copy()->startOfYear(), $now->copy()->endOfYear()],
             default      => null,
         };
     }

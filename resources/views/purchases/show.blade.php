@@ -108,7 +108,7 @@
                                 <tr>
                                     <th class="px-6 py-3">Código</th>
                                     <th class="px-6 py-3">Producto</th>
-                                    <th class="px-6 py-3">Unidad</th>
+                                    <th class="px-6 py-3">Se vende por</th>
                                     <th class="px-6 py-3 text-center">Cantidad</th>
                                     <th class="px-6 py-3 text-right">Precio compra</th>
                                     <th class="px-6 py-3 text-right">Precio venta</th>
@@ -125,7 +125,7 @@
                                             {{ $item->product->name }}
                                         </td>
                                         <td class="px-6 py-4 text-sm text-gray-500">
-                                            {{ $item->product->unit->symbol ?? $item->product->unit->name ?? '-' }}
+                                            {{ $item->product->unit->name ?? '-' }}
                                         </td>
                                         <td class="px-6 py-4 text-center">
                                             {{ number_format($item->quantity) }}

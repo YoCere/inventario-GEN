@@ -64,7 +64,7 @@ final class ProductIntakeFields
                 'defecto_key' => self::PREFIJO_DEFECTO . 'categoria',
             ],
             'unidad' => [
-                'label' => 'Cómo se vende (unidad, caja, par…)',
+                'label' => 'Se vende por (unidad, docena, kilo…)',
                 'help' => 'Define qué significa "1" en una venta.',
                 'defecto' => 'Unidad',
                 'defecto_key' => self::PREFIJO_DEFECTO . 'unidad',

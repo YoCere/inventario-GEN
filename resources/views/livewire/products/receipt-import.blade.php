@@ -5,7 +5,7 @@
                 <h2 class="text-lg font-semibold text-foreground">Importar productos desde recibo</h2>
                 <p class="text-sm text-muted-foreground mt-0.5">
                     Toma o sube las fotos del recibo (varias páginas permitidas). La IA extrae los productos.
-                    Revisa, ajusta categoría/unidad y crea. El precio de venta queda vacío para completarlo luego.
+                    Revisa, ajusta categoría y cómo se vende, y crea. El precio de venta queda vacío para completarlo luego.
                 </p>
             </div>
 
@@ -80,7 +80,7 @@
                         </select>
                     </div>
                     <div class="space-y-1">
-                        <x-input-label for="defaultUnitId" value="Unidad por defecto" />
+                        <x-input-label for="defaultUnitId" value="Se vende por (si no se elige otra)" />
                         <select id="defaultUnitId" wire:model="defaultUnitId" class="flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm">
                             <option value="">— elegir —</option>
                             @foreach($units as $u)
@@ -129,7 +129,7 @@
                                 <th class="px-3 py-2 text-right w-28">Precio venta</th>
                                 <th class="px-3 py-2 text-center w-24">Stock</th>
                                 <th class="px-3 py-2 text-left w-40">Categoría</th>
-                                <th class="px-3 py-2 text-left w-40">Unidad</th>
+                                <th class="px-3 py-2 text-left w-40">Se vende por</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-border">

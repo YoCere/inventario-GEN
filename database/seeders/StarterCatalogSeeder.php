@@ -32,7 +32,7 @@ class StarterCatalogSeeder extends Seeder
                 'Trabajos a pedido',
             ],
             'units' => [
-                ['Pieza', 'pza'],
+                ['Unidad', 'pza'],
                 ['Par', 'par'],
                 ['Metro', 'm'],
                 ['Juego', 'jgo'],
@@ -48,7 +48,7 @@ class StarterCatalogSeeder extends Seeder
                 'Otros',
             ],
             'units' => [
-                ['Pieza', 'pza'],
+                ['Unidad', 'pza'],
                 ['Caja', 'cja'],
                 ['Kilogramo', 'kg'],
                 ['Litro', 'ltr'],
@@ -66,7 +66,13 @@ class StarterCatalogSeeder extends Seeder
         }
 
         foreach ($rubro['units'] as [$name, $symbol]) {
-            Unit::firstOrCreate(['name' => $name], ['symbol' => $symbol]);
+            // Nombre y símbolo son únicos: si ya hay una con cualquiera de los
+            // dos (por ejemplo la "Pieza" de antes, con símbolo pza) se respeta.
+            if (Unit::where('name', $name)->orWhere('symbol', $symbol)->exists()) {
+                continue;
+            }
+
+            Unit::create(['name' => $name, 'symbol' => $symbol]);
         }
 
         foreach ($rubro['categories'] as $name) {

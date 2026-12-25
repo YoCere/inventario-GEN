@@ -185,6 +185,48 @@ class DashboardStatsService
          });
     }
 
+    /** Hasta cuántos días el gráfico va por día; hasta cuántos, por semana; más, por mes. */
+    public const TREND_DAILY_MAX_DAYS = 31;
+    public const TREND_WEEKLY_MAX_DAYS = 92;
+
+    /**
+     * Ventas del rango agrupadas para que el gráfico siga legible: por día hasta un mes,
+     * por semana (lunes a domingo) hasta un trimestre y por mes en rangos más largos.
+     * Las semanas y meses de los extremos se recortan al rango.
+     *
+     * Sale de la serie diaria (una sola consulta agrupada), no de una consulta por barra.
+     *
+     * @return array{grouping: 'day'|'week'|'month', buckets: array<string, array{start: string, end: string, total: float}>}
+     */
+    public function getSalesTrendBuckets(Carbon $startDate, Carbon $endDate): array
+    {
+        $days = (int) $startDate->copy()->startOfDay()->diffInDays($endDate->copy()->startOfDay()) + 1;
+        $grouping = match (true) {
+            $days <= self::TREND_DAILY_MAX_DAYS => 'day',
+            $days <= self::TREND_WEEKLY_MAX_DAYS => 'week',
+            default => 'month',
+        };
+
+        $rangeStart = $startDate->toDateString();
+        $buckets = [];
+
+        foreach ($this->getSalesTrend($startDate, $endDate) as $date => $total) {
+            $day = Carbon::createFromFormat('!Y-m-d', $date);
+            $key = match ($grouping) {
+                'day' => $date,
+                'week' => $day->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
+                'month' => $day->copy()->startOfMonth()->toDateString(),
+            };
+            $key = max($key, $rangeStart);
+
+            $buckets[$key] ??= ['start' => $key, 'end' => $date, 'total' => 0.0];
+            $buckets[$key]['end'] = $date;
+            $buckets[$key]['total'] += (float) $total;
+        }
+
+        return ['grouping' => $grouping, 'buckets' => $buckets];
+    }
+
     /**
      * Get Cash Flow Chart Data (Income vs Expense)
      */

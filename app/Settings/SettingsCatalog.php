@@ -2,6 +2,7 @@
 
 namespace App\Settings;
 
+use App\Models\Unit;
 use App\Models\User;
 use Illuminate\Validation\Rule;
 
@@ -82,8 +83,10 @@ final class SettingsCatalog
             'defecto_type' => 'text',
         ],
         'unidad' => [
-            'defecto_label' => 'Cómo se vende si no se pregunta',
-            'defecto_type' => 'text',
+            // Desplegable de las formas de venta cargadas: con texto libre se
+            // podía escribir algo que no existe y el bot caía en otra.
+            'defecto_label' => 'Se vende por, si no se pregunta',
+            'defecto_type' => 'select',
         ],
         'cantidad' => [
             'defecto_label' => 'Cantidad con la que entra si no se pregunta',
@@ -343,6 +346,12 @@ final class SettingsCatalog
 
             if ($tipo === 'toggle') {
                 $campoDefecto['wide'] = true;
+            } elseif ($tipo === 'select') {
+                // Hoy el único desplegable es "Se vende por". Se guarda el nombre
+                // (es lo que lee el bot). Un texto viejo que no coincida con
+                // ninguna sigue apareciendo y siendo válido: options()/rules()
+                // suman el valor guardado.
+                $campoDefecto['options'] = Unit::orderBy('name')->pluck('name', 'name')->all();
             } else {
                 // Dejarlo vacío no es un error: se vuelve al valor de fábrica,
                 // que está escrito en la ayuda para que no haya sorpresas.

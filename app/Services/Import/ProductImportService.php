@@ -280,7 +280,7 @@ class ProductImportService
         }
 
         if (! $unidad) {
-            return $this->error($f, "No hay una unidad «{$f['unidad']}». Creala en Ajustes → Unidades o elegí otra.");
+            return $this->error($f, "No hay una unidad «{$f['unidad']}». Creala en Datos maestros → Formas de venta o elegí otra.");
         }
         $f['unit_id'] = $unidad->id;
 
