@@ -83,7 +83,7 @@
                 </div>
 
                 <div class="w-full sm:w-1/2 space-y-2">
-                    <x-input-label for="unit_id" value="Unidad" required />
+                    <x-input-label for="unit_id" value="Se vende por" required />
                     <div wire:ignore>
                         <x-tom-select
                             id="unit_id"
@@ -91,7 +91,7 @@
                             wire:model="unit_id"
                             :url="route('ajax.units.search')"
                             method="POST"
-                            placeholder="Seleccionar unidad"
+                            placeholder="Unidad, docena, kilo…"
                             data-initial-label="{{ $unitName }}"
                         />
                     </div>

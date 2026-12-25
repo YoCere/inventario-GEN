@@ -1,12 +1,12 @@
-<x-app-layout title="Unidades">
+<x-app-layout title="Formas de venta">
     <x-slot name="header">
         <div class="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
             <h2 class="font-semibold text-xl text-foreground leading-tight">
-                {{ __('Unidades') }}
+                {{ __('Formas de venta') }}
             </h2>
             <x-primary-button x-data x-on:click="$dispatch('create-unit')">
                 <x-heroicon-o-plus class="w-4 h-4 mr-2" />
-                {{ __('Crear unidad') }}
+                {{ __('Nueva forma de venta') }}
             </x-primary-button>
         </div>
     </x-slot>

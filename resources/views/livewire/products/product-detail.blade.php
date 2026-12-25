@@ -36,10 +36,10 @@
                     </div>
 
                     <div class="space-y-1">
-                        <label class="text-sm font-medium leading-none text-muted-foreground">Unidad</label>
+                        <label class="text-sm font-medium leading-none text-muted-foreground">Se vende por</label>
                         <p class="text-sm text-foreground font-medium">
                             @if($product->unit)
-                                {{ $product->unit->name }} <span class="text-muted-foreground">({{ $product->unit->symbol }})</span>
+                                {{ $product->unit->name }}
                             @else
                                 -
                             @endif

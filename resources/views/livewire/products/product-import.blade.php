@@ -56,7 +56,7 @@
                     <thead>
                         <tr class="text-left text-muted-foreground">
                             <th class="p-2">Incluir</th><th class="p-2">Origen</th><th class="p-2">Nombre</th>
-                            <th class="p-2">Categoría</th><th class="p-2">Unidad</th>
+                            <th class="p-2">Categoría</th><th class="p-2">Se vende por</th>
                             <th class="p-2">Compra Bs</th><th class="p-2">Venta Bs</th>
                             <th class="p-2">Stock / +</th><th class="p-2">Mín.</th><th class="p-2">Estado</th>
                         </tr>

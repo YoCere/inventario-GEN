@@ -11,7 +11,7 @@ class UnitSeeder extends Seeder
     public function run(): void
     {
         $units = [
-            ['name' => 'Pieza',     'symbol' => 'pza'],
+            ['name' => 'Unidad',    'symbol' => 'pza'],
             ['name' => 'Caja',      'symbol' => 'cja'],
             ['name' => 'Kilogramo', 'symbol' => 'kg'],
             ['name' => 'Litro',     'symbol' => 'ltr'],
@@ -24,10 +24,13 @@ class UnitSeeder extends Seeder
         ];
 
         foreach ($units as $unit) {
-            Unit::firstOrCreate(
-                ['symbol' => $unit['symbol']],
-                ['name' => $unit['name']]
-            );
+            // Nombre y símbolo son únicos: si ya hay una con cualquiera de los
+            // dos (renombrada por el dueño, o la "Pieza" de antes) se respeta.
+            if (Unit::where('symbol', $unit['symbol'])->orWhere('name', $unit['name'])->exists()) {
+                continue;
+            }
+
+            Unit::create($unit);
         }
     }
 }

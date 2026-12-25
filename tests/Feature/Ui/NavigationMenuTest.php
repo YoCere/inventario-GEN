@@ -62,7 +62,7 @@ class NavigationMenuTest extends TestCase
             'Compras' => ['-' => ['Compras', 'Proveedores']],
             'Productos' => [
                 '-' => ['Productos', 'Informe de productos', 'Tiempos de carga y venta', 'Kardex valorizado', 'Transferencias', 'Stock por ubicación'],
-                'Datos maestros' => ['Categorías', 'Unidades', 'Almacenes', 'Ubicaciones'],
+                'Datos maestros' => ['Categorías', 'Formas de venta', 'Almacenes', 'Ubicaciones'],
             ],
             'Finanzas' => ['-' => ['Resumen financiero', 'Tesorería', 'Contabilidad', 'Activos y operaciones']],
             'Usuarios' => [
@@ -84,7 +84,7 @@ class NavigationMenuTest extends TestCase
             'Compras' => ['-' => ['Compras', 'Proveedores']],
             'Productos' => [
                 '-' => ['Productos', 'Informe de productos', 'Tiempos de carga y venta', 'Kardex valorizado', 'Transferencias', 'Stock por ubicación'],
-                'Datos maestros' => ['Categorías', 'Unidades', 'Almacenes', 'Ubicaciones'],
+                'Datos maestros' => ['Categorías', 'Formas de venta', 'Almacenes', 'Ubicaciones'],
             ],
             'Finanzas' => ['-' => ['Resumen financiero', 'Tesorería', 'Contabilidad', 'Activos y operaciones']],
             'Usuarios' => ['-' => ['Usuarios', 'Planilla de sueldos']],
@@ -100,7 +100,7 @@ class NavigationMenuTest extends TestCase
             'Compras' => ['-' => ['Compras', 'Proveedores']],
             'Productos' => [
                 '-' => ['Productos', 'Informe de productos', 'Tiempos de carga y venta'],
-                'Datos maestros' => ['Categorías', 'Unidades'],
+                'Datos maestros' => ['Categorías', 'Formas de venta'],
             ],
             'Ajustes' => ['-' => ['Ajustes del sistema', 'Página de la tienda']],
         ], $this->menuFor($this->userWithRole('emprendedor')));
