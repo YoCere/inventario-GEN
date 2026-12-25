@@ -13,13 +13,26 @@
                 wire:key="quick-restock-{{ $productId }}-{{ $openSeq }}"
                 x-data="{
                     qty: {{ (int) $quantity }},
+                    baseCost: {{ (int) $unitCost }},
                     costRaw: @js(number_format((int) $unitCost / 100, 2, '.', '')),
+                    {{-- Precio de compra opcional: por defecto se usa el último; se abre solo si el producto no tiene. --}}
+                    editingCost: {{ (int) $unitCost > 0 ? 'false' : 'true' }},
+                    editCost() {
+                        this.editingCost = true;
+                        this.$nextTick(() => { const el = this.$refs.costBox.querySelector('input'); el.focus(); el.select(); });
+                    },
+                    keepCost() {
+                        this.editingCost = false;
+                        this.costRaw = (this.baseCost / 100).toFixed(2);
+                        this.$wire.unitCost = this.baseCost;
+                    },
                     stock: {{ $currentStock }},
                     money: @js($money),
                     clamp(v) { v = parseInt(v, 10); return isNaN(v) ? 1 : Math.min(100000, Math.max(1, v)); },
                     add(n) { this.qty = this.clamp((parseInt(this.qty, 10) || 0) + n); },
                     {{-- Misma lectura que <x-currency-input> (coma o punto): una copia propia leía "12,50" como 1250. --}}
                     get cents() {
+                        if (!this.editingCost) return this.baseCost;
                         return MoneyInput.parseMoneyToCents(this.costRaw) ?? 0;
                     },
                     fmt(cents) {
@@ -72,10 +85,35 @@
                     @error('quantity') <p class="text-sm text-destructive">{{ $message }}</p> @enderror
                 </div>
 
-                {{-- Costo unitario --}}
-                <div class="space-y-2" x-on:input="costRaw = $event.target.value">
-                    <label class="text-sm font-medium text-foreground">Costo por unidad</label>
-                    <x-currency-input wire:model="unitCost" class="h-11 text-base" />
+                {{-- Precio de compra (opcional): resumen con «Cambiar»; el campo aparece solo si se pide. --}}
+                <div class="space-y-2">
+                    <div x-show="!editingCost" class="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2.5">
+                        <div class="min-w-0">
+                            <p class="text-xs text-muted-foreground">Precio de compra por unidad</p>
+                            <p class="text-base font-semibold text-foreground tabular-nums" x-text="fmt(baseCost)"></p>
+                        </div>
+                        <button type="button" x-on:click="editCost()"
+                                class="h-10 shrink-0 rounded-md border border-border bg-background px-3 text-sm font-medium text-primary hover:bg-muted active:scale-95 transition">
+                            ¿Cambió? Editar
+                        </button>
+                    </div>
+
+                    <div x-show="editingCost" x-cloak class="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-3">
+                        <div class="flex items-center justify-between gap-3">
+                            <label class="text-sm font-medium text-foreground">Precio de compra por unidad</label>
+                            <button type="button" x-show="baseCost > 0" x-on:click="keepCost()"
+                                    class="text-sm font-medium text-muted-foreground underline-offset-2 hover:underline">
+                                Usar el anterior
+                            </button>
+                        </div>
+                        <div x-ref="costBox" x-on:input="costRaw = $event.target.value">
+                            <x-currency-input wire:model="unitCost" class="h-11 text-base" />
+                        </div>
+                        <p x-show="baseCost > 0" class="text-xs text-muted-foreground">
+                            Antes: <span class="tabular-nums" x-text="fmt(baseCost)"></span> · el nuevo queda como precio de compra del producto.
+                        </p>
+                        <p x-show="baseCost === 0" class="text-xs text-muted-foreground">Este producto aún no tiene precio de compra.</p>
+                    </div>
                     @error('unitCost') <p class="text-sm text-destructive">{{ $message }}</p> @enderror
                 </div>
 

@@ -103,6 +103,24 @@ class QuickRestockTest extends TestCase
         $this->assertTrue(JournalEntry::where('reversed_entry_id', $original->id)->exists(), 'cancelar revierte el asiento');
     }
 
+    public function test_precio_de_compra_es_opcional_y_se_abre_si_el_producto_no_tiene(): void
+    {
+        $this->actingAs($this->admin);
+
+        $conPrecio = Livewire::test(QuickRestock::class)->call('open', $this->product(cost: 1250)->id);
+        $conPrecio->assertSet('unitCost', 1250)
+            ->assertSee('¿Cambió? Editar')
+            ->assertSeeHtml('editingCost: false');
+
+        Livewire::test(QuickRestock::class)->call('open', $this->product(cost: 0)->id)
+            ->assertSeeHtml('editingCost: true')
+            ->assertSee('Este producto aún no tiene precio de compra.');
+
+        // Sin tocar el precio se compra al anterior.
+        $conPrecio->set('quantity', 2)->call('save')->assertHasNoErrors();
+        $this->assertSame(2500, Purchase::latest('id')->first()->total);
+    }
+
     public function test_sin_permiso_de_compras_recibe_403(): void
     {
         $p = $this->product();
