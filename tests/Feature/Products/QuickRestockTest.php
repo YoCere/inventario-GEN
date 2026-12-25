@@ -127,11 +127,13 @@ class QuickRestockTest extends TestCase
                 ->assertHasErrors('quantity');
         }
 
-        Livewire::test(QuickRestock::class)
-            ->call('open', $p->id)
-            ->set('unitCost', -1)
-            ->call('save')
-            ->assertHasErrors('unitCost');
+        foreach ([-1, 0] as $badCost) {
+            Livewire::test(QuickRestock::class)
+                ->call('open', $p->id)
+                ->set('unitCost', $badCost)
+                ->call('save')
+                ->assertHasErrors('unitCost');
+        }
 
         $this->assertSame(0, Purchase::count());
 

@@ -60,11 +60,11 @@ class QuickRestock extends Component
         $data = $this->validate([
             'productId'  => 'required|integer|exists:products,id',
             'quantity'   => 'required|integer|min:1|max:100000',
-            'unitCost'   => 'required|integer|min:0',
+            'unitCost'   => 'required|integer|min:1',
             'supplierId' => 'required|integer|exists:suppliers,id,deleted_at,NULL',
         ], [
             'quantity.*'   => 'La cantidad debe ser un número entero entre 1 y 100.000.',
-            'unitCost.*'   => 'El costo debe ser un monto válido (0 o más).',
+            'unitCost.*'   => 'El costo por unidad debe ser mayor a 0.',
             'supplierId.*' => 'Elige un proveedor.',
         ]);
 

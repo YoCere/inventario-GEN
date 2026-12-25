@@ -385,8 +385,9 @@ class PurchaseService
         if ($quantity < 1 || $quantity > 100000) {
             throw PurchaseException::creationFailed('La cantidad debe ser un número entero entre 1 y 100.000.', ['product_id' => $product->id]);
         }
-        if ($unitCostCents < 0) {
-            throw PurchaseException::creationFailed('El costo no puede ser negativo.', ['product_id' => $product->id]);
+        if ($unitCostCents < 1) {
+            // Costo 0 dejaría un asiento en cero y pisaría el precio de compra del producto con 0.
+            throw PurchaseException::creationFailed('El costo por unidad debe ser mayor a 0.', ['product_id' => $product->id]);
         }
 
         return DB::transaction(function () use ($product, $quantity, $unitCostCents, $userId, $supplierId) {

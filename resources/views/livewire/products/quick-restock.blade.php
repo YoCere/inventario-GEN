@@ -18,9 +18,9 @@
                     money: @js($money),
                     clamp(v) { v = parseInt(v, 10); return isNaN(v) ? 1 : Math.min(100000, Math.max(1, v)); },
                     add(n) { this.qty = this.clamp((parseInt(this.qty, 10) || 0) + n); },
+                    {{-- Misma lectura que <x-currency-input> (coma o punto): una copia propia leía "12,50" como 1250. --}}
                     get cents() {
-                        const n = parseFloat(String(this.costRaw || '').replace(/[^0-9.]/g, '')) || 0;
-                        return Math.round(n * 100);
+                        return MoneyInput.parseMoneyToCents(this.costRaw) ?? 0;
                     },
                     fmt(cents) {
                         const [i, d] = (cents / 100).toFixed(2).split('.');
@@ -32,8 +32,7 @@
                         if (this.busy) return;
                         this.busy = true;
                         this.qty = this.clamp(this.qty);
-                        {{-- Se lee el costo del campo al confirmar: x-currency-input sincroniza con 500 ms de retraso
-                             y un toque rápido en Confirmar mandaría el costo viejo. --}}
+                        {{-- Se manda el costo leído del campo, así el total que ve el usuario es el que se guarda. --}}
                         this.$wire.quantity = this.qty;
                         this.$wire.unitCost = this.cents;
                         this.$wire.save().finally(() => this.busy = false);
