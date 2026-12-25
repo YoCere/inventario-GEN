@@ -148,6 +148,17 @@ class Product extends Model
      *   - is_public = true (visibilidad pública explícita, separada de is_active interno)
      *   - quantity > 0 si shop_show_out_of_stock != '1' (configurable en Settings)
      */
+    /**
+     * Productos sin ninguna foto mostrable: ni en la galería ni en el image_path
+     * legacy (fotos del bot y productos viejos). Misma regla que hasDisplayImage()
+     * e image_url: el filtro «Sin foto» no puede contradecir lo que muestra el ojo.
+     */
+    public function scopeWithoutPhoto(Builder $query): Builder
+    {
+        return $query->whereDoesntHave('images')
+            ->where(fn (Builder $q) => $q->whereNull('image_path')->orWhere('image_path', ''));
+    }
+
     public function scopePublic(Builder $query): Builder
     {
         $query->where('is_public', true);

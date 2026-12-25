@@ -35,11 +35,29 @@ class ProductTableIncompleteTest extends TestCase
             'path_thumb' => 't.webp', 'path_card' => 'c.webp', 'path_full' => 'f.webp',
             'sort_order' => 0, 'is_primary' => true,
         ]);
-        $noPhoto = Product::factory()->create();
+        $noPhoto = Product::factory()->create(['image_path' => null]);
 
         Livewire::test(ProductTable::class)
             ->set('onlyMissingPhoto', true)
             ->assertSee($noPhoto->sku)
             ->assertDontSee($withPhoto->sku);
+    }
+
+    public function test_foto_legacy_no_cuenta_como_sin_foto(): void
+    {
+        // Las fotos del bot y de productos viejos viven en image_path, sin galería:
+        // el ojo las muestra, así que el filtro «Sin foto» no puede listarlas.
+        $this->actingAs(User::factory()->admin()->create());
+        $legacy = Product::factory()->create(['image_path' => 'products/vieja.jpg']);
+        $vacio = Product::factory()->create(['image_path' => '']);
+        $noPhoto = Product::factory()->create(['image_path' => null]);
+
+        $this->assertTrue($legacy->hasDisplayImage());
+
+        Livewire::test(ProductTable::class)
+            ->set('onlyMissingPhoto', true)
+            ->assertSee($noPhoto->sku)
+            ->assertSee($vacio->sku)
+            ->assertDontSee($legacy->sku);
     }
 }
