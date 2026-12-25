@@ -34,8 +34,10 @@ class UnidadDeVenta
 
     /**
      * Cómo nombra la gente cada unidad → nombres que puede tener en la base, en
-     * orden de preferencia. Es lo que permite que "por unidad" o "el producto
-     * solo" caigan en "Pieza", que es lo que trae el catálogo del sistema.
+     * orden de preferencia. "Unidad" es la que trae el catálogo del sistema (la
+     * migración 2026_12_25 renombró la vieja "Pieza", mismo id y símbolo pza);
+     * "Pieza" queda de respaldo para la instancia que ya tenía una "Unidad"
+     * propia y por eso conservó las dos.
      *
      * @var array<string, array<int, string>>
      */
