@@ -100,6 +100,20 @@ final class ProductTable extends PowerGridComponent
                     . ' <span class="text-xs text-muted-foreground">(' . round($percentage, 1) . '%)</span>';
             })
             ->add('quantity')
+            // Cantidad + botón «+» (reponer). Va en esta columna y no en Acciones para no
+            // ensanchar la fila en celular; el panel lo abre Products\QuickRestock.
+            ->add('quantity_cell', function (Product $model) {
+                $qty = '<span class="tabular-nums">' . (int) $model->quantity . '</span>';
+                if (! $this->canRestock()) {
+                    return $qty;
+                }
+
+                return '<div x-data class="flex items-center justify-center gap-1.5">' . $qty
+                    . '<button type="button" x-on:click="$dispatch(\'quick-restock\', { product: ' . (int) $model->id . ' })"'
+                    . ' title="Llegó mercadería: sumar stock" aria-label="Sumar stock de ' . e($model->name) . '"'
+                    . ' class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-emerald-300 bg-emerald-50 text-lg font-bold leading-none text-emerald-700 hover:bg-emerald-100 active:scale-95 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">+</button>'
+                    . '</div>';
+            })
             ->add('min_stock')
             ->add('locations_label', function (Product $model) {
                 $stocks = $model->stocks()->with('location.warehouse')->where('quantity', '>', 0)->get();
@@ -169,9 +183,14 @@ final class ProductTable extends PowerGridComponent
                 ->bodyAttribute('text-right hidden md:table-cell')
                 ->visibleInExport(false),
 
-            Column::make('Cantidad', 'quantity')
+            Column::make('Cantidad', 'quantity_cell', 'quantity')
                 ->sortable()
-                ->bodyAttribute('text-center'),
+                ->bodyAttribute('text-center')
+                ->visibleInExport(false),
+
+            Column::make('Cantidad', 'quantity')
+                ->hidden()
+                ->visibleInExport(true),
 
             Column::make('Ubicación', 'locations_label')
                 ->headerAttribute('hidden md:table-cell')
@@ -262,6 +281,13 @@ final class ProductTable extends PowerGridComponent
         }
 
         return $actions;
+    }
+
+    private ?bool $canRestock = null;
+
+    private function canRestock(): bool
+    {
+        return $this->canRestock ??= (bool) auth()->user()?->can('purchases.manage');
     }
 
     /**
