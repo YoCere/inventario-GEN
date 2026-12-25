@@ -186,7 +186,7 @@ final class Navigation
                             'match' => ['categories.*'],
                         ],
                         [
-                            'label' => 'Unidades',
+                            'label' => 'Formas de venta',
                             'route' => 'units.index',
                             'icon' => 'scale',
                             'can' => ['units.manage'],

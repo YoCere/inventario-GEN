@@ -20,7 +20,7 @@ class SpreadsheetReader
         'accion' => 'accion',
         'nombre' => 'nombre', 'producto' => 'nombre',
         'categoria' => 'categoria',
-        'unidad' => 'unidad', 'unidad_de_medida' => 'unidad',
+        'unidad' => 'unidad', 'unidad_de_medida' => 'unidad', 'se_vende_por' => 'unidad', 'forma_de_venta' => 'unidad',
         'precio_compra' => 'precio_compra', 'precio_de_compra' => 'precio_compra', 'costo' => 'precio_compra',
         'precio_venta' => 'precio_venta', 'precio_de_venta' => 'precio_venta',
         'stock' => 'stock', 'cantidad' => 'stock',

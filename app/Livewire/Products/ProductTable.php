@@ -85,7 +85,9 @@ final class ProductTable extends PowerGridComponent
             ->add('description')
             ->add('category_slug', fn(Product $model) => $model->category ? $model->category->slug : '-')
             ->add('category_name', fn(Product $model) => $model->category ? $model->category->name : '-')
-            ->add('unit_symbol', fn(Product $model) => $model->unit ? $model->unit->symbol : '-')
+            // El nombre ("Unidad", "Docena", "Kilogramo"), no el símbolo: "pza" o
+            // "doc" no le dicen nada a quien mira la lista.
+            ->add('unit_name', fn(Product $model) => $model->unit ? $model->unit->name : '-')
             ->add('purchase_price_formatted', fn(Product $model) => format_money($model->purchase_price))
             ->add('selling_price_formatted', fn(Product $model) => format_money($model->selling_price))
             ->add('margin_formatted', function(Product $model) {
@@ -152,7 +154,7 @@ final class ProductTable extends PowerGridComponent
                 ->hidden()
                 ->visibleInExport(true),
 
-            Column::make('Unidad', 'unit_symbol', 'unit_id')
+            Column::make('Se vende por', 'unit_name', 'unit_id')
                 ->sortable()
                 ->searchable(),
 
@@ -213,7 +215,7 @@ final class ProductTable extends PowerGridComponent
                 ->optionValue('value')
                 ->optionLabel('text'),
 
-            Filter::multiSelectAsync('unit_symbol', 'unit_id')
+            Filter::multiSelectAsync('unit_name', 'unit_id')
                 ->url(route('ajax.units.search'))
                 ->method('POST')
                 ->optionValue('value')

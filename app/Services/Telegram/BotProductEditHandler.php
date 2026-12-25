@@ -1806,7 +1806,7 @@ class BotProductEditHandler
         }
 
         if (isset($cambios['unidad_id'])) {
-            $lineas[] = "Cómo se vende: " . ($product->unit?->name ?? '—')
+            $lineas[] = "Se vende por: " . ($product->unit?->name ?? '—')
                 . " → <b>" . ($cambios['unidad_nombre'] ?? '') . "</b>";
         }
 
