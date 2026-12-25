@@ -75,7 +75,7 @@
                 <x-input-label for="amount" :value="__('Monto') . ' (' . \App\Models\Setting::get('currency_symbol', 'Rp') . ')'" :required="true" />
                 <x-currency-input
                     id="amount"
-                    wire:model.live.debounce.500ms="amount"
+                    wire:model="amount"
                     placeholder="0"
                     required
                 />

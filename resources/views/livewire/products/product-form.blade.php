@@ -103,12 +103,12 @@
             <div class="flex flex-col sm:flex-row gap-6">
                 <div class="w-full sm:w-1/2 space-y-2">
                     <x-input-label for="purchase_price" :value="'Precio de compra (' . \App\Models\Setting::get('currency_symbol', 'Rp') . ')'" />
-                    <x-currency-input id="purchase_price" wire:model.live.debounce.500ms="purchase_price" placeholder="0" required />
+                    <x-currency-input id="purchase_price" wire:model="purchase_price" placeholder="0" required />
                     <x-input-error :messages="$errors->get('purchase_price')" />
                 </div>
                 <div class="w-full sm:w-1/2 space-y-2">
                     <x-input-label for="selling_price" :value="'Precio de venta (' . \App\Models\Setting::get('currency_symbol', 'Rp') . ')'" />
-                    <x-currency-input id="selling_price" wire:model.live.debounce.500ms="selling_price" placeholder="0" required />
+                    <x-currency-input id="selling_price" wire:model="selling_price" placeholder="0" required />
                     <x-input-error :messages="$errors->get('selling_price')" />
                 </div>
             </div>
