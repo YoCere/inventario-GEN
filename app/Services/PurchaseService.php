@@ -7,6 +7,9 @@ use App\Models\Product;
 use App\Models\Purchase;
 use App\DTOs\PurchaseData;
 use App\Models\PurchaseItem;
+use App\Models\Supplier;
+use App\DTOs\PurchaseItemData;
+use App\Support\BusinessTime;
 use App\Enums\PurchaseStatus;
 use App\Services\Accounting\PurchaseAccountingService;
 use Illuminate\Support\Facades\DB;
@@ -137,103 +140,113 @@ class PurchaseService
                 throw PurchaseException::missingReference('Comprobante de imagen', ['id' => $purchase->id]);
             }
 
-            // Default location for received stock (FASE 3 decision: auto-assign to default)
-            $defaultLocationId = $this->stockService->defaultLocationId();
+            $this->receiveItems($purchase);
+        });
+    }
 
-            // Update Stock
-            foreach ($purchase->items as $item) {
-                // Lock the product row for update to prevent race conditions
-                $product = Product::where('id', $item->product_id)->lockForUpdate()->first();
+    /**
+     * Sube stock (kardex), actualiza el precio de compra y deja la compra RECIBIDA.
+     * Compartido por markAsReceived y quickRestock; las exigencias de factura y
+     * comprobante quedan solo en el flujo normal. Debe correr dentro de una transacción.
+     */
+    private function receiveItems(Purchase $purchase): void
+    {
+        // Default location for received stock (FASE 3 decision: auto-assign to default)
+        $defaultLocationId = $this->stockService->defaultLocationId();
 
-                if ($product) {
-                    $oldPurchasePrice = $product->purchase_price;
-                    $oldSellingPrice = $product->selling_price;
+        // Update Stock
+        foreach ($purchase->items as $item) {
+            // Lock the product row for update to prevent race conditions
+            $product = Product::where('id', $item->product_id)->lockForUpdate()->first();
 
-                    // Increment stock at default location (creates stock row if missing)
-                    $this->stockService->incrementAt(
-                        $product->id,
-                        $defaultLocationId,
-                        $item->quantity
-                    );
+            if ($product) {
+                $oldPurchasePrice = $product->purchase_price;
+                $oldSellingPrice = $product->selling_price;
 
-                    // Persist receipt destination on the purchase_item
-                    $item->update(['location_id' => $defaultLocationId]);
+                // Increment stock at default location (creates stock row if missing)
+                $this->stockService->incrementAt(
+                    $product->id,
+                    $defaultLocationId,
+                    $item->quantity
+                );
 
-                    $product->refresh();
+                // Persist receipt destination on the purchase_item
+                $item->update(['location_id' => $defaultLocationId]);
 
-                    // Audit stock movement
-                    $this->auditService->log(
-                        'stock.incremento.compra',
-                        $product,
-                        null,
-                        [
-                            'quantity_actual' => $product->quantity,
-                            'cantidad_recibida' => $item->quantity,
-                            'location_id' => $defaultLocationId,
-                            'purchase_invoice' => $purchase->invoice_number,
-                            'purchase_id' => $purchase->id,
-                        ],
-                        $purchase->created_by
-                    );
+                $product->refresh();
 
-                    // Update latest purchase price and selling price
-                    $updateData = ['purchase_price' => $item->unit_price];
-                    $priceChanges = [];
+                // Audit stock movement
+                $this->auditService->log(
+                    'stock.incremento.compra',
+                    $product,
+                    null,
+                    [
+                        'quantity_actual' => $product->quantity,
+                        'cantidad_recibida' => $item->quantity,
+                        'location_id' => $defaultLocationId,
+                        'purchase_invoice' => $purchase->invoice_number,
+                        'purchase_id' => $purchase->id,
+                    ],
+                    $purchase->created_by
+                );
 
-                    // Check for Purchase Price Change
-                    if ((int) $oldPurchasePrice !== (int) $item->unit_price) {
-                        $priceChanges['purchase_price'] = [
-                            'old' => $oldPurchasePrice,
-                            'new' => $item->unit_price,
+                // Update latest purchase price and selling price
+                $updateData = ['purchase_price' => $item->unit_price];
+                $priceChanges = [];
+
+                // Check for Purchase Price Change
+                if ((int) $oldPurchasePrice !== (int) $item->unit_price) {
+                    $priceChanges['purchase_price'] = [
+                        'old' => $oldPurchasePrice,
+                        'new' => $item->unit_price,
+                    ];
+                }
+
+                // Check for Selling Price Change
+                if ($item->selling_price) {
+                    $updateData['selling_price'] = $item->selling_price;
+                    if ((int) $oldSellingPrice !== (int) $item->selling_price) {
+                        $priceChanges['selling_price'] = [
+                            'old' => $oldSellingPrice,
+                            'new' => $item->selling_price,
                         ];
                     }
+                }
 
-                    // Check for Selling Price Change
-                    if ($item->selling_price) {
-                        $updateData['selling_price'] = $item->selling_price;
-                        if ((int) $oldSellingPrice !== (int) $item->selling_price) {
-                            $priceChanges['selling_price'] = [
-                                'old' => $oldSellingPrice,
-                                'new' => $item->selling_price,
-                            ];
-                        }
-                    }
+                $product->update($updateData);
 
-                    $product->update($updateData);
-
-                    // Audit price changes via audit_logs (no longer in notes field)
-                    if (!empty($priceChanges)) {
-                        $this->auditService->log(
-                            'producto.precio_actualizado_por_compra',
-                            $product,
+                // Audit price changes via audit_logs (no longer in notes field)
+                if (!empty($priceChanges)) {
+                    $this->auditService->log(
+                        'producto.precio_actualizado_por_compra',
+                        $product,
+                        array_combine(
+                            array_keys($priceChanges),
+                            array_map(fn ($c) => $c['old'], $priceChanges)
+                        ),
+                        array_merge(
                             array_combine(
                                 array_keys($priceChanges),
-                                array_map(fn ($c) => $c['old'], $priceChanges)
+                                array_map(fn ($c) => $c['new'], $priceChanges)
                             ),
-                            array_merge(
-                                array_combine(
-                                    array_keys($priceChanges),
-                                    array_map(fn ($c) => $c['new'], $priceChanges)
-                                ),
-                                [
-                                    'purchase_invoice' => $purchase->invoice_number,
-                                    'purchase_id' => $purchase->id,
-                                ]
-                            ),
-                            $purchase->created_by
-                        );
-                    }
+                            [
+                                'purchase_invoice' => $purchase->invoice_number,
+                                'purchase_id' => $purchase->id,
+                            ]
+                        ),
+                        $purchase->created_by
+                    );
+                }
 
-                    // Fire low stock alert if product is now below minimum
-                    $product->refresh();
-                    if ($product->quantity <= $product->min_stock) {
-                        Event::dispatch(new LowStockDetected($product));
-                    }
+                // Fire low stock alert if product is now below minimum
+                $product->refresh();
+                if ($product->quantity <= $product->min_stock) {
+                    Event::dispatch(new LowStockDetected($product));
                 }
             }
+        }
 
-            $purchase->update(['status' => PurchaseStatus::RECEIVED]);
-        });
+        $purchase->update(['status' => PurchaseStatus::RECEIVED]);
     }
 
     public function markAsPaid(Purchase $purchase): void
@@ -255,11 +268,20 @@ class PurchaseService
                 throw PurchaseException::missingReference('Proof Image', ['id' => $purchase->id]);
             }
 
-            $purchase->update(['status' => PurchaseStatus::PAID]);
-
-            $this->financeService->recordExpenseFromPurchase($purchase);
-            $this->purchaseAccountingService->postPaidPurchase($purchase, (int) ($purchase->created_by ?? auth()->id() ?? 1));
+            $this->payReceived($purchase, (int) ($purchase->created_by ?? auth()->id() ?? 1));
         });
+    }
+
+    /**
+     * Deja la compra PAGADA: registra el egreso en finanzas y el asiento contable.
+     * Compartido por markAsPaid y quickRestock. Debe correr dentro de una transacción.
+     */
+    private function payReceived(Purchase $purchase, int $userId): void
+    {
+        $purchase->update(['status' => PurchaseStatus::PAID]);
+
+        $this->financeService->recordExpenseFromPurchase($purchase);
+        $this->purchaseAccountingService->postPaidPurchase($purchase, $userId);
     }
 
     public function cancelPurchase(Purchase $purchase): void
@@ -341,6 +363,95 @@ class PurchaseService
 
             $purchase->update(['status' => PurchaseStatus::DRAFT]);
         });
+    }
+
+    public const RESTOCK_PREFIX = 'REP-';
+    public const RESTOCK_NOTE = 'Reposición rápida desde Productos';
+    public const GENERIC_SUPPLIER = 'Proveedor general';
+
+    /**
+     * Botón «+» de Productos: registra la llegada de mercadería como una compra
+     * completa (creada → recibida → pagada al contado) en un solo paso, para que
+     * quede en el historial de Compras, en el kardex y en los libros.
+     *
+     * Por qué PAGADA y no solo RECIBIDA: una compra recibida todavía no tiene
+     * asiento (el asiento nace al pagar) y una reposición nunca tiene comprobante,
+     * así que jamás podría pasar a pagada por el flujo normal: la contabilidad
+     * no se enteraría. Se asume contado (Inventario / Caja), igual que una
+     * compra normal pagada con payment_method = cash.
+     */
+    public function quickRestock(Product $product, int $quantity, int $unitCostCents, int $userId, ?int $supplierId = null): Purchase
+    {
+        if ($quantity < 1 || $quantity > 100000) {
+            throw PurchaseException::creationFailed('La cantidad debe ser un número entero entre 1 y 100.000.', ['product_id' => $product->id]);
+        }
+        if ($unitCostCents < 0) {
+            throw PurchaseException::creationFailed('El costo no puede ser negativo.', ['product_id' => $product->id]);
+        }
+
+        return DB::transaction(function () use ($product, $quantity, $unitCostCents, $userId, $supplierId) {
+            // Mismo lock que usa receiveItems: serializa reposiciones del mismo producto.
+            Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
+
+            $supplierId = $supplierId
+                ? Supplier::findOrFail($supplierId)->id
+                : $this->defaultRestockSupplierId($product);
+
+            $purchase = Purchase::create([
+                'invoice_number' => $this->nextRestockReference(),
+                'supplier_id'    => $supplierId,
+                'purchase_date'  => BusinessTime::todayString(),
+                'status'         => PurchaseStatus::DRAFT,
+                'payment_method' => 'cash',
+                'notes'          => self::RESTOCK_NOTE,
+                'created_by'     => $userId,
+                'total'          => 0,
+            ]);
+
+            $this->syncItems($purchase, [
+                new PurchaseItemData($product->id, $quantity, $unitCostCents, null),
+            ]);
+
+            $this->receiveItems($purchase->refresh());
+            $this->payReceived($purchase, $userId);
+
+            return $purchase->refresh();
+        });
+    }
+
+    /**
+     * Proveedor sugerido para reponer: el de la última compra de ese producto.
+     * Si nunca se compró, «Proveedor general» (creado una sola vez): purchases.supplier_id
+     * es obligatorio y no queremos frenar al que repone con un alta de proveedor.
+     */
+    public function defaultRestockSupplierId(Product $product): int
+    {
+        $last = Purchase::query()
+            ->whereHas('items', fn ($q) => $q->where('product_id', $product->id))
+            ->whereHas('supplier')
+            ->latest('id')
+            ->value('supplier_id');
+
+        return $last ?? Supplier::firstOrCreate(
+            ['name' => self::GENERIC_SUPPLIER],
+            ['contact_person' => '-', 'notes' => 'Creado automáticamente para reposiciones rápidas de productos sin compras previas.']
+        )->id;
+    }
+
+    /** REP-AAAAMMDD-#### por día comercial; incluye borradas (el índice unique también). */
+    private function nextRestockReference(): string
+    {
+        $prefix = self::RESTOCK_PREFIX . BusinessTime::today()->format('Ymd') . '-';
+
+        $last = Purchase::withTrashed()
+            ->where('invoice_number', 'like', $prefix . '%')
+            ->lockForUpdate()
+            ->orderByDesc('invoice_number')
+            ->value('invoice_number');
+
+        $next = $last ? ((int) substr($last, strlen($prefix))) + 1 : 1;
+
+        return $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
     }
 
     private function syncItems(Purchase $purchase, array $items): void

@@ -39,6 +39,9 @@
 
     <livewire:products.product-form />
     <livewire:products.product-detail />
+    @can('purchases.manage')
+        <livewire:products.quick-restock />
+    @endcan
     <livewire:products.receipt-import />
     {{-- Atajo desde Inicio: ?nuevo=1 abre el formulario de alta --}}
     @if(request()->boolean('nuevo') && auth()->user()->can('products.manage'))
