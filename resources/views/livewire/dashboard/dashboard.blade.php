@@ -16,43 +16,43 @@
             <p class="mt-1 text-sm text-muted-foreground">Así va tu negocio · {{ $todayLabel }}</p>
         </div>
 
-        <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div class="inline-flex flex-wrap gap-0.5 rounded-lg bg-muted p-1" role="group" aria-label="Período">
-                @foreach(\App\Livewire\Dashboard\Dashboard::PERIOD_OPTIONS as $period)
-                    <button type="button"
-                            wire:click="setPeriod('{{ $period->value }}')"
-                            aria-pressed="{{ $dateFilter === $period->value ? 'true' : 'false' }}"
-                            class="rounded-md px-3 py-1.5 text-sm font-medium transition-colors {{ $dateFilter === $period->value ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground' }}">
-                        {{ $period->label() }}
-                    </button>
-                @endforeach
+        <div class="flex flex-col gap-2 lg:items-end">
+            <div class="flex items-center gap-2">
+                <div class="flex flex-wrap gap-0.5 rounded-lg bg-muted p-1" role="group" aria-label="Período">
+                    @foreach(\App\Livewire\Dashboard\Dashboard::PERIOD_OPTIONS as $period)
+                        <button type="button"
+                                wire:click="setPeriod('{{ $period->value }}')"
+                                aria-pressed="{{ $dateFilter === $period->value ? 'true' : 'false' }}"
+                                class="whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors {{ $dateFilter === $period->value ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground' }}">
+                            {{ $period->label() }}
+                        </button>
+                    @endforeach
+                </div>
+                <x-heroicon-o-arrow-path wire:loading class="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
             </div>
 
-            <div x-show="$wire.dateFilter === 'custom'" x-cloak x-transition
-                 x-data="{
-                     init() {
-                         flatpickr(this.$refs.picker, {
-                             mode: 'range',
-                             dateFormat: 'Y-m-d',
-                             altInput: true,
-                             altFormat: 'd/m/Y',
-                             defaultDate: [this.$wire.customStartDate, this.$wire.customEndDate],
-                             onChange: (selectedDates, dateStr, instance) => {
-                                 if (selectedDates.length === 2) {
-                                     this.$wire.updateCustomRange(
-                                         instance.formatDate(selectedDates[0], 'Y-m-d'),
-                                         instance.formatDate(selectedDates[1], 'Y-m-d')
-                                     );
-                                 }
-                             }
-                         });
-                     }
-                 }">
-                <input x-ref="picker" type="text" placeholder="Desde – hasta"
-                       class="h-9 w-full sm:w-[220px] rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-            </div>
+            @if($dateFilter === 'custom')
+                @php $todayIso = \App\Support\BusinessTime::todayString(); @endphp
+                <div class="grid w-full grid-cols-2 gap-2 sm:w-auto">
+                    <label class="flex min-w-0 flex-col gap-1 text-xs font-medium text-muted-foreground">
+                        Desde
+                        <input type="date" wire:model.change="customStartDate" value="{{ $customStartDate }}" max="{{ $customEndDate ?: $todayIso }}"
+                               class="h-10 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:w-auto">
+                    </label>
+                    <label class="flex min-w-0 flex-col gap-1 text-xs font-medium text-muted-foreground">
+                        Hasta
+                        <input type="date" wire:model.change="customEndDate" value="{{ $customEndDate }}" min="{{ $customStartDate }}" max="{{ $todayIso }}"
+                               class="h-10 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:w-auto">
+                    </label>
+                </div>
+                @error('customRange')
+                    <p class="text-sm text-rose-700 dark:text-rose-400" role="alert">{{ $message }}</p>
+                @enderror
+            @endif
 
-            <x-heroicon-o-arrow-path wire:loading class="h-4 w-4 animate-spin text-muted-foreground" />
+            <p class="text-sm text-muted-foreground">
+                Mostrando: <span class="font-medium text-foreground">{{ $rangeLabel }}</span>
+            </p>
         </div>
     </div>
 
@@ -180,27 +180,35 @@
 
     <div class="grid gap-4 lg:grid-cols-3">
 
-        {{-- Ventas de los últimos 7 días --}}
+        {{-- Ventas del período (con "Hoy": últimos 7 días) --}}
+        @php
+            $manyBars = count($chartBars) > 8;
+            $barGap = $manyBars ? 'gap-0.5' : 'gap-3 sm:gap-6';
+        @endphp
         <div class="rounded-xl border border-border bg-card p-5 lg:col-span-2">
             <div class="flex items-baseline justify-between gap-2">
-                <h2 class="text-base font-semibold text-foreground">Ventas de los últimos 7 días</h2>
+                <h2 class="text-base font-semibold text-foreground">{{ $chartTitle }}</h2>
                 @can('sales.view')
                     <a href="{{ route('sales.index') }}" class="text-sm font-medium text-emerald-700 hover:text-emerald-800 dark:text-emerald-400">Ver ventas</a>
                 @endcan
             </div>
 
-            <div class="mt-5 flex h-[200px] items-end gap-3 border-b border-border px-1 sm:gap-6">
-                @foreach($weekBars as $bar)
-                    <div class="group relative flex h-full flex-1 flex-col items-center justify-end"
+            <div class="mt-5 flex h-[200px] items-end border-b border-border px-1 {{ $barGap }}">
+                @foreach($chartBars as $bar)
+                    <div class="group relative flex h-full min-w-0 flex-1 flex-col items-center justify-end"
                          title="{{ $bar['title'] }}: {{ format_money($bar['total']) }}">
-                        <span @class([
-                            'mb-1.5 whitespace-nowrap text-xs font-semibold text-foreground',
-                            'hidden group-hover:block' => ! $bar['is_today'],
-                        ])>@money($bar['total'])</span>
+                        {{-- Con muchas barras el monto no entra encima: queda en el title. --}}
+                        @unless($manyBars)
+                            <span @class([
+                                'mb-1.5 whitespace-nowrap text-xs font-semibold text-foreground',
+                                'hidden group-hover:block' => ! $bar['is_current'],
+                            ])>@money($bar['total'])</span>
+                        @endunless
                         <div @class([
-                                'w-full max-w-[48px] rounded-t transition-colors',
-                                'bg-emerald-600' => $bar['is_today'],
-                                'bg-emerald-200 group-hover:bg-emerald-300 dark:bg-emerald-900 dark:group-hover:bg-emerald-800' => ! $bar['is_today'],
+                                'w-full rounded-t transition-colors',
+                                'max-w-[48px]' => ! $manyBars,
+                                'bg-emerald-600' => $bar['is_current'],
+                                'bg-emerald-200 group-hover:bg-emerald-300 dark:bg-emerald-900 dark:group-hover:bg-emerald-800' => ! $bar['is_current'],
                              ])
                              style="height: {{ $bar['height'] }}%"
                              role="img"
@@ -208,9 +216,14 @@
                     </div>
                 @endforeach
             </div>
-            <div class="mt-2 flex gap-3 px-1 text-center text-xs text-muted-foreground sm:gap-6">
-                @foreach($weekBars as $bar)
-                    <div class="flex-1 {{ $bar['is_today'] ? 'font-semibold text-foreground' : '' }}">{{ $bar['label'] }}</div>
+            <div class="mt-2 flex h-4 px-1 text-xs text-muted-foreground {{ $barGap }}" aria-hidden="true">
+                @foreach($chartBars as $bar)
+                    {{-- Etiqueta centrada sobre su barra aunque sea más ancha que ella. --}}
+                    <div class="relative min-w-0 flex-1">
+                        @if($bar['show_label'])
+                            <span class="absolute left-1/2 -translate-x-1/2 whitespace-nowrap {{ $bar['is_current'] ? 'font-semibold text-foreground' : '' }}">{{ $bar['label'] }}</span>
+                        @endif
+                    </div>
                 @endforeach
             </div>
         </div>
