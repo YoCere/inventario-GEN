@@ -208,6 +208,8 @@ class SaleService
             $sale = $this->createSale(SaleData::fromArray(array_merge($data->toArray(), [
                 'source' => 'regularizacion',
                 'wants_invoice' => false,
+                // Ya ocurrió: no existe "pedido pendiente" de una venta pasada.
+                'status' => SaleStatus::COMPLETED->value,
             ])));
 
             $sale->update([

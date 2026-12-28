@@ -909,6 +909,7 @@
                                 Object.assign(payload, {
                                     regularizar: 1,
                                     wants_invoice: false,
+                                    status: 'completed',
                                     operation_date: this.reg.date,
                                     operation_time: this.reg.time || null,
                                     regularization_reason_id: this.reg.reasonId === 'new' ? null : this.reg.reasonId,

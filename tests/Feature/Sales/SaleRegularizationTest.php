@@ -186,6 +186,13 @@ class SaleRegularizationTest extends TestCase
         $this->assertFalse((bool) Sale::firstOrFail()->wants_invoice);
     }
 
+    public function test_una_venta_pasada_nunca_queda_como_pedido_pendiente(): void
+    {
+        $this->regularize(['status' => 'pending'])->assertCreated();
+
+        $this->assertSame('completed', Sale::firstOrFail()->status->value);
+    }
+
     // ── Reglas de fecha ──────────────────────────────────────────────────────
 
     public function test_fecha_futura_rechazada(): void
