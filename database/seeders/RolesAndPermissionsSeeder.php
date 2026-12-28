@@ -47,10 +47,12 @@ class RolesAndPermissionsSeeder extends Seeder
         'sales.create' => 'Registrar venta nueva',
         'sales.complete' => 'Completar / cobrar venta',
         'sales.cancel' => 'Cancelar venta (restaura stock)',
+        'sales.regularize' => 'Regularizar venta (registrar una venta pasada)',
 
         // Compras
         'purchases.view' => 'Ver compras',
         'purchases.manage' => 'Registrar y gestionar compras',
+        'purchases.regularize' => 'Regularizar compra (registrar una compra pasada)',
 
         // Finanzas
         'finance.view' => 'Ver resumen y transacciones financieras',
@@ -93,8 +95,8 @@ class RolesAndPermissionsSeeder extends Seeder
             'categories.manage', 'units.manage',
             'warehouses.manage', 'transfers.manage',
             'customers.manage', 'suppliers.manage',
-            'sales.view', 'sales.create', 'sales.complete', 'sales.cancel',
-            'purchases.view', 'purchases.manage',
+            'sales.view', 'sales.create', 'sales.complete', 'sales.cancel', 'sales.regularize',
+            'purchases.view', 'purchases.manage', 'purchases.regularize',
             'finance.view', 'finance.accounting', 'users.payroll', 'products.kardex',
             'assets.manage', 'loans.manage', 'budgets.manage', 'production.manage',
             'audit.view', 'metrics.view',
@@ -113,8 +115,8 @@ class RolesAndPermissionsSeeder extends Seeder
             'dashboard.view',
             'products.view', 'products.manage', 'categories.manage', 'units.manage',
             'customers.manage', 'suppliers.manage',
-            'purchases.view', 'purchases.manage',
-            'sales.view', 'sales.create', 'sales.complete', 'sales.cancel',
+            'purchases.view', 'purchases.manage', 'purchases.regularize',
+            'sales.view', 'sales.create', 'sales.complete', 'sales.cancel', 'sales.regularize',
             'shop.admin', 'shop.landing.manage',
             'settings.view', 'settings.edit-business',
             'metrics.view',
