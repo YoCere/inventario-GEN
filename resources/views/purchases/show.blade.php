@@ -34,6 +34,8 @@
                     </div>
 
                     <!-- Content Grid -->
+                    <x-regularized-line :model="$purchase" :operation-date="$purchase->purchase_date" class="mb-6" />
+
                     <div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
                         <!-- Supplier -->
                         <x-detail-item label="Proveedor" :value="$purchase->supplier->name">

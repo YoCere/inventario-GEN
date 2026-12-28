@@ -27,6 +27,8 @@ class Purchase extends Model
         'taxable_base',
         'iva_amount',
         'wants_invoice',
+        'regularization_reason_id',
+        'regularization_note',
     ];
 
     protected $casts = [
@@ -54,5 +56,15 @@ class Purchase extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function regularizationReason(): BelongsTo
+    {
+        return $this->belongsTo(RegularizationReason::class);
+    }
+
+    public function isRegularized(): bool
+    {
+        return $this->regularization_reason_id !== null;
     }
 }

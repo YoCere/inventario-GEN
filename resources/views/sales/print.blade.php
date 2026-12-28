@@ -258,6 +258,7 @@
         <span class="invoice-label">RECIBO DE VENTA N.º</span>
         <span class="invoice-value">{{ $sale->invoice_number }}</span>
     </div>
+    <x-regularized-line :model="$sale" :operation-date="$sale->sale_date" style="font-size: 11px; margin: 4px 0;" />
 
     <!-- Tabla -->
     <table>

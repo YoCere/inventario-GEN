@@ -99,7 +99,14 @@
             </div>
         </div>
 
-        <!-- Fechas -->
+        <!-- Fechas: una fecha anterior a hoy es una regularización (motivo obligatorio). -->
+        <div x-data="{
+                purchaseDate: '',
+                today: {{ Js::from(\App\Support\BusinessTime::todayString()) }},
+                stored: {{ Js::from($purchase->purchase_date ? \Carbon\Carbon::parse($purchase->purchase_date)->format('Y-m-d') : '') }},
+                reasonId: {{ Js::from(old('regularization_reason_new') ? 'new' : (string) old('regularization_reason_id', $purchase->regularization_reason_id ?? '')) }},
+                get isPast() { return this.purchaseDate !== '' && this.purchaseDate < this.today && this.purchaseDate !== this.stored; },
+             }" x-init="purchaseDate = $refs.purchaseDate.value" class="space-y-4">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4"><!-- responsive: fixed grid-cols-2 → mobile single col -->
             <div class="space-y-2">
                 <x-input-label for="purchase_date" :value="__('Fecha de Compra')" required />
@@ -107,7 +114,11 @@
                     id="purchase_date"
                     type="date"
                     name="purchase_date"
-                    :value="old('purchase_date', $purchase->purchase_date ? \Carbon\Carbon::parse($purchase->purchase_date)->format('Y-m-d') : date('Y-m-d'))"
+                    :value="old('purchase_date', $purchase->purchase_date ? \Carbon\Carbon::parse($purchase->purchase_date)->format('Y-m-d') : \App\Support\BusinessTime::todayString())"
+                    :max="\App\Support\BusinessTime::todayString()"
+                    x-ref="purchaseDate"
+                    x-on:input="purchaseDate = $event.target.value"
+                    x-on:change="purchaseDate = $event.target.value"
                     class="block w-full"
                 />
                 <x-input-error :messages="$errors->get('purchase_date')" />
@@ -123,6 +134,44 @@
                 />
                 <x-input-error :messages="$errors->get('due_date')" />
             </div>
+        </div>
+
+        @php($earliest = \App\Support\RegularizationWindow::earliestDate())
+        <div x-show="isPast" x-cloak class="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-3">
+            @can('purchases.regularize')
+                <p class="text-sm font-semibold text-amber-900">Compra con fecha pasada: queda registrada hoy como regularización.</p>
+                <p class="text-xs text-amber-800">Usá la fecha de la factura del proveedor (Art. 51.I RND 102100000011). Una compra por cada documento del proveedor.
+                    @if($earliest) Con facturación activa se acepta desde el {{ $earliest->format('d/m/Y') }}. @endif
+                </p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <x-input-label for="regularization_reason_id" :value="__('Motivo')" required />
+                        <select id="regularization_reason_id" x-model="reasonId"
+                                class="mt-1 block w-full rounded-md border-amber-300 text-sm">
+                            <option value="">Elegí un motivo…</option>
+                            @foreach($reasons ?? [] as $reason)
+                                <option value="{{ $reason->id }}">{{ $reason->name }}</option>
+                            @endforeach
+                            <option value="new">+ Crear motivo</option>
+                        </select>
+                        {{-- Inputs deshabilitados no se envían: si la fecha es de hoy no viaja ningún motivo. --}}
+                        <input type="hidden" name="regularization_reason_id" x-bind:value="reasonId === 'new' ? '' : reasonId" x-bind:disabled="!isPast">
+                        <input type="text" name="regularization_reason_new" maxlength="80" x-show="reasonId === 'new'" x-bind:disabled="!isPast || reasonId !== 'new'"
+                               value="{{ old('regularization_reason_new') }}" placeholder="Escribí el motivo" aria-label="Motivo nuevo"
+                               class="mt-2 block w-full rounded-md border-amber-300 text-sm">
+                        <x-input-error :messages="$errors->get('regularization_reason_id')" />
+                    </div>
+                    <div>
+                        <x-input-label for="regularization_note" :value="__('Nota (opcional)')" />
+                        <input id="regularization_note" type="text" name="regularization_note" maxlength="255" x-bind:disabled="!isPast"
+                               value="{{ old('regularization_note', $purchase->regularization_note) }}"
+                               class="mt-1 block w-full rounded-md border-amber-300 text-sm">
+                    </div>
+                </div>
+            @else
+                <p class="text-sm text-amber-900">No tenés permiso para cargar compras con fecha pasada. Pedile al administrador que la registre.</p>
+            @endcan
+        </div>
         </div>
 
          <!-- Estado (Solo Lectura) -->
@@ -599,7 +648,10 @@
                     // Fecha
                     if (data.purchase_date) {
                         const dateEl = document.getElementById('purchase_date');
-                        if (dateEl) dateEl.value = data.purchase_date;
+                        if (dateEl) {
+                            dateEl.value = data.purchase_date;
+                            dateEl.dispatchEvent(new Event('input')); // avisa al bloque de regularización
+                        }
                     }
                     // Proveedor (solo si casó uno existente)
                     if (data.supplier && data.supplier.id) {

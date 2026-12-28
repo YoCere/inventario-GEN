@@ -45,6 +45,7 @@ class PurchaseService
                 ]);
 
                 $this->syncItems($purchase, $data->items);
+                $this->markRegularized($purchase, $data, $userId);
 
                 return $purchase;
 
@@ -74,6 +75,7 @@ class PurchaseService
                 // Full sync of items
                 $purchase->items()->delete();
                 $this->syncItems($purchase, $data->items);
+                $this->markRegularized($purchase, $data, (int) auth()->id());
 
                 return $purchase->refresh();
 
@@ -83,6 +85,29 @@ class PurchaseService
                 throw PurchaseException::updateFailed($e->getMessage(), ['id' => $purchase->id]);
             }
         });
+    }
+
+    /**
+     * Marca y audita una compra registrada con fecha pasada (la del documento del
+     * proveedor). Una compra = un documento (Art. 46.III): no se agrupa nada.
+     */
+    private function markRegularized(Purchase $purchase, PurchaseData $data, int $userId): void
+    {
+        if ($data->regularization_reason_id === null) {
+            return;
+        }
+
+        $purchase->update([
+            'regularization_reason_id' => $data->regularization_reason_id,
+            'regularization_note' => $data->regularization_note,
+        ]);
+
+        $this->auditService->log('compra.regularizada', $purchase, null, [
+            'fecha_operacion' => $data->purchase_date->toDateString(),
+            'fecha_registro' => BusinessTime::now()->toDateTimeString(),
+            'motivo' => $purchase->regularizationReason()->value('name'),
+            'nota' => $data->regularization_note,
+        ], $userId ?: null);
     }
 
     public function deletePurchase(Purchase $purchase): void

@@ -766,9 +766,10 @@ class BotHandler
 
     protected function cmdSales(string $chatId): void
     {
-        // created_at es un instante UTC: el "día" local se traduce a un rango UTC.
+        // sale_date = día de la operación (hora local): una venta regularizada cuenta
+        // el día en que ocurrió, no el día en que se cargó.
         $today = BusinessTime::today();
-        $sales = \App\Models\Sale::whereBetween('created_at', BusinessTime::dayRangeUtc())
+        $sales = \App\Models\Sale::whereBetween('sale_date', BusinessTime::dayRange())
             ->where('status', 'completed')
             ->get();
 

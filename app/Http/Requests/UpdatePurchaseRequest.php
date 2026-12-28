@@ -3,13 +3,18 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use App\Http\Requests\Concerns\RegularizesPurchaseDate;
 use Illuminate\Validation\Rule;
 
 class UpdatePurchaseRequest extends FormRequest
 {
-    public function authorize(): bool
+    use RegularizesPurchaseDate;
+
+    protected function storedPurchaseDate(): ?string
     {
-        return true;
+        $purchase = $this->route('purchase');
+
+        return $purchase instanceof \App\Models\Purchase ? $purchase->purchase_date?->toDateString() : null;
     }
 
     public function rules(): array
@@ -22,7 +27,7 @@ class UpdatePurchaseRequest extends FormRequest
                 'max:255',
                 Rule::unique('purchases', 'invoice_number')->ignore($this->route('purchase'))
             ],
-            'purchase_date' => ['required', 'date'],
+            'purchase_date' => $this->purchaseDateRules(),
             'due_date' => ['nullable', 'date', 'after_or_equal:purchase_date'],
             'notes' => ['nullable', 'string'],
             // 'status' is preserved from existing record
@@ -31,6 +36,7 @@ class UpdatePurchaseRequest extends FormRequest
             'items.*.quantity' => ['required', 'integer', 'min:1'],
             'items.*.unit_price' => ['required', 'numeric', 'min:0'],
             'items.*.selling_price' => ['nullable', 'numeric', 'min:0'],
+            ...$this->regularizationRules(),
         ];
     }
 
@@ -40,6 +46,7 @@ class UpdatePurchaseRequest extends FormRequest
             'items.required' => 'Favor agrega al menos un artículo.',
             'items.*.product_id.required' => 'El producto es requerido.',
             'items.*.quantity.min' => 'La cantidad debe ser al menos 1.',
+            ...$this->regularizationMessages(),
         ];
     }
 }

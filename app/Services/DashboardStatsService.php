@@ -13,12 +13,14 @@ use Illuminate\Support\Facades\Cache;
 
 class DashboardStatsService
 {
+    private const CACHE_VERSION_KEY = 'sales_cache_v';
+
     /**
      * Get Sales Statistics (Total Revenue, Net Profit, Count)
      */
     public function getSalesStats(Carbon $startDate, Carbon $endDate, string $periodKey): array
     {
-        $cacheKey = "dashboard_sales_{$periodKey}_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
+        $cacheKey = "dashboard_v{$this->cacheVersion()}_sales_{$periodKey}_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
 
         return Cache::remember($cacheKey, $this->ttlFor($endDate, 15), function () use ($startDate, $endDate) {
             // Optimize: Use aggregate queries instead of loading all models into memory
@@ -53,7 +55,7 @@ class DashboardStatsService
      */
     public function getCashFlowStats(Carbon $startDate, Carbon $endDate, string $periodKey): array
     {
-        $cacheKey = "dashboard_cashflow_{$periodKey}_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
+        $cacheKey = "dashboard_v{$this->cacheVersion()}_cashflow_{$periodKey}_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
 
         return Cache::remember($cacheKey, $this->ttlFor($endDate, 15), function () use ($startDate, $endDate) {
             // Optimize: Calculate Income and Expense directly in the DB using joins
@@ -103,6 +105,21 @@ class DashboardStatsService
     }
 
     /**
+     * Versión de las claves de caché de cifras por rango. Una venta regularizada cae en
+     * un rango pasado (cacheado 15–30 min); subir la versión invalida todo de una vez.
+     */
+    public static function bumpCacheVersion(): void
+    {
+        Cache::add(self::CACHE_VERSION_KEY, 0);
+        Cache::increment(self::CACHE_VERSION_KEY);
+    }
+
+    private function cacheVersion(): int
+    {
+        return (int) Cache::get(self::CACHE_VERSION_KEY, 0);
+    }
+
+    /**
      * Rangos que incluyen hoy cambian con cada venta: cache corto.
      */
     private function ttlFor(Carbon $endDate, int $minutes): Carbon
@@ -115,7 +132,7 @@ class DashboardStatsService
      */
     public function getTopProducts(Carbon $startDate, Carbon $endDate, int $limit = 5): array
     {
-         $cacheKey = "dashboard_top_products_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
+         $cacheKey = "dashboard_v{$this->cacheVersion()}_top_products_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
 
          return Cache::remember($cacheKey, now()->addMinutes(30), function () use ($startDate, $endDate, $limit) {
             return SaleItem::select('product_id', DB::raw('SUM(quantity) as total_qty'))
@@ -160,7 +177,7 @@ class DashboardStatsService
      */
     public function getSalesTrend(Carbon $startDate, Carbon $endDate): array
     {
-         $cacheKey = "dashboard_sales_trend_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
+         $cacheKey = "dashboard_v{$this->cacheVersion()}_sales_trend_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
 
          return Cache::remember($cacheKey, $this->ttlFor($endDate, 30), function () use ($startDate, $endDate) {
             $data = Sale::selectRaw('DATE(sale_date) as date, SUM(total) as total')
@@ -232,7 +249,7 @@ class DashboardStatsService
      */
     public function getCashFlowTrend(Carbon $startDate, Carbon $endDate): array
     {
-         $cacheKey = "dashboard_cashflow_trend_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
+         $cacheKey = "dashboard_v{$this->cacheVersion()}_cashflow_trend_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
 
          return Cache::remember($cacheKey, now()->addMinutes(30), function () use ($startDate, $endDate) {
             // Optimize: Group by date and type at the database level instead of memory
@@ -271,7 +288,7 @@ class DashboardStatsService
      */
     public function getTopCustomers(Carbon $startDate, Carbon $endDate, int $limit = 5): array
     {
-         $cacheKey = "dashboard_top_customers_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
+         $cacheKey = "dashboard_v{$this->cacheVersion()}_top_customers_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
 
          return Cache::remember($cacheKey, now()->addMinutes(30), function () use ($startDate, $endDate, $limit) {
             return Sale::select('customer_id', DB::raw('SUM(total) as total_spent'))
@@ -299,7 +316,7 @@ class DashboardStatsService
      */
     public function getExpenseBreakdown(Carbon $startDate, Carbon $endDate): array
     {
-         $cacheKey = "dashboard_expense_breakdown_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
+         $cacheKey = "dashboard_v{$this->cacheVersion()}_expense_breakdown_{$startDate->format('Ymd')}_{$endDate->format('Ymd')}";
 
          return Cache::remember($cacheKey, now()->addMinutes(30), function () use ($startDate, $endDate) {
             return FinanceTransaction::select('finance_category_id', DB::raw('SUM(amount) as total_amount'))

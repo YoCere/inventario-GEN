@@ -54,7 +54,6 @@ class PosStoreWantsInvoiceTest extends TestCase
     private function basePayload(array $overrides = []): array
     {
         return array_merge([
-            'sale_date' => now()->toDateTimeString(),
             'payment_method' => 'cash',
             'status' => 'completed',
             'cash_received' => 10000,

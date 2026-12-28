@@ -16,6 +16,8 @@ class PurchaseData
         public ?string $notes = null,
         public ?string $proof_image = null,
         public PurchaseStatus $status = PurchaseStatus::DRAFT,
+        public ?int $regularization_reason_id = null,
+        public ?string $regularization_note = null,
     ) {}
 
     public static function fromArray(array $data): self
@@ -34,6 +36,8 @@ class PurchaseData
             notes: !empty($data['notes']) ? $data['notes'] : null,
             proof_image: !empty($data['proof_image']) ? $data['proof_image'] : null,
             status: isset($data['status']) ? PurchaseStatus::from($data['status']) : PurchaseStatus::DRAFT,
+            regularization_reason_id: isset($data['regularization_reason_id']) ? (int) $data['regularization_reason_id'] : null,
+            regularization_note: !empty($data['regularization_note']) ? $data['regularization_note'] : null,
         );
     }
 
