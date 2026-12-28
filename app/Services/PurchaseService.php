@@ -380,7 +380,7 @@ class PurchaseService
      * no se enteraría. Se asume contado (Inventario / Caja), igual que una
      * compra normal pagada con payment_method = cash.
      */
-    public function quickRestock(Product $product, int $quantity, int $unitCostCents, int $userId, ?int $supplierId = null): Purchase
+    public function quickRestock(Product $product, int $quantity, int $unitCostCents, int $userId, ?int $supplierId = null, ?int $sellingPriceCents = null): Purchase
     {
         if ($quantity < 1 || $quantity > 100000) {
             throw PurchaseException::creationFailed('La cantidad debe ser un número entero entre 1 y 100.000.', ['product_id' => $product->id]);
@@ -389,8 +389,12 @@ class PurchaseService
             // Costo 0 dejaría un asiento en cero y pisaría el precio de compra del producto con 0.
             throw PurchaseException::creationFailed('El costo por unidad debe ser mayor a 0.', ['product_id' => $product->id]);
         }
+        // null = no tocar el precio de venta; receiveItems lo aplica y audita con la referencia REP-.
+        if ($sellingPriceCents !== null && $sellingPriceCents < 1) {
+            throw PurchaseException::creationFailed('El precio de venta debe ser mayor a 0.', ['product_id' => $product->id]);
+        }
 
-        return DB::transaction(function () use ($product, $quantity, $unitCostCents, $userId, $supplierId) {
+        return DB::transaction(function () use ($product, $quantity, $unitCostCents, $userId, $supplierId, $sellingPriceCents) {
             // Mismo lock que usa receiveItems: serializa reposiciones del mismo producto.
             Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
 
@@ -410,7 +414,7 @@ class PurchaseService
             ]);
 
             $this->syncItems($purchase, [
-                new PurchaseItemData($product->id, $quantity, $unitCostCents, null),
+                new PurchaseItemData($product->id, $quantity, $unitCostCents, $sellingPriceCents),
             ]);
 
             $this->receiveItems($purchase->refresh());

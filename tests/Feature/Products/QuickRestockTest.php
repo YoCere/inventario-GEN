@@ -257,4 +257,147 @@ class QuickRestockTest extends TestCase
         $this->actingAs(User::factory()->staff()->create());
         Livewire::test(ProductTable::class)->assertOk()->assertDontSeeHtml("quick-restock");
     }
+    private function purchasesOnlyUser(): User
+    {
+        $u = User::factory()->create();
+        $u->givePermissionTo(\Spatie\Permission\Models\Permission::findOrCreate('purchases.manage', 'web'));
+
+        return $u;
+    }
+
+    private function sellingAudits(Product $p)
+    {
+        return \App\Models\AuditLog::where('action', 'producto.precio_actualizado_por_compra')
+            ->where('auditable_id', $p->id)->get()
+            ->filter(fn ($a) => array_key_exists('selling_price', (array) $a->new_values));
+    }
+
+    public function test_venta_null_no_cambia_precio_de_venta_ni_audita(): void
+    {
+        $this->actingAs($this->admin);
+        $p = $this->product(cost: 500);
+        $p->update(['selling_price' => 2200]);
+
+        Livewire::test(QuickRestock::class)
+            ->call('open', $p->id)
+            ->assertSet('sellingPrice', null)
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $this->assertSame(2200, $p->fresh()->selling_price);
+        $this->assertNull(PurchaseItem::sole()->selling_price);
+        $this->assertCount(0, $this->sellingAudits($p));
+    }
+
+    public function test_venta_nueva_actualiza_producto_item_y_audita_con_referencia(): void
+    {
+        $this->actingAs($this->admin);
+        $p = $this->product(cost: 500);
+        $p->update(['selling_price' => 2200]);
+
+        Livewire::test(QuickRestock::class)
+            ->call('open', $p->id)
+            ->set('sellingPrice', 2500)
+            ->call('save')
+            ->assertHasNoErrors()
+            ->assertDispatched('toast', fn ($name, $params) => ($params['type'] ?? null) === 'success'
+                && str_contains($params['message'], 'venta ' . format_money(2200) . ' → ' . format_money(2500)));
+
+        $this->assertSame(2500, $p->fresh()->selling_price);
+        $this->assertSame(2500, PurchaseItem::sole()->selling_price);
+        $audit = $this->sellingAudits($p)->sole();
+        $this->assertSame(2200, (int) $audit->old_values['selling_price']);
+        $this->assertSame(2500, (int) $audit->new_values['selling_price']);
+        $this->assertMatchesRegularExpression('/^REP-\d{8}-0001$/', $audit->new_values['purchase_invoice']);
+    }
+
+    public function test_venta_invalida_da_error_y_no_crea_compra(): void
+    {
+        $this->actingAs($this->admin);
+        $p = $this->product();
+
+        foreach ([0, -5, 'abc'] as $bad) {
+            Livewire::test(QuickRestock::class)
+                ->call('open', $p->id)
+                ->set('sellingPrice', $bad)
+                ->call('save')
+                ->assertHasErrors('sellingPrice');
+        }
+        $this->assertSame(0, Purchase::count());
+
+        foreach ([0, -5] as $bad) {
+            try {
+                app(PurchaseService::class)->quickRestock($p, 1, 100, $this->admin->id, null, $bad);
+                $this->fail('Debió rechazar venta ' . $bad);
+            } catch (PurchaseException) {
+            }
+        }
+        $this->assertSame(0, Purchase::count());
+    }
+
+    public function test_sin_permiso_de_productos_no_puede_cambiar_venta(): void
+    {
+        $p = $this->product(cost: 500);
+        $p->update(['selling_price' => 2200]);
+        $this->actingAs($this->purchasesOnlyUser());
+
+        Livewire::test(QuickRestock::class)
+            ->call('open', $p->id)
+            ->assertDontSee('Cambiar venta')
+            ->set('sellingPrice', 2500)
+            ->call('save')
+            ->assertForbidden();
+        $this->assertSame(0, Purchase::count());
+        $this->assertSame(2200, $p->fresh()->selling_price);
+
+        Livewire::test(QuickRestock::class)->call('open', $p->id)->call('save')->assertHasNoErrors();
+        $this->assertSame(1, Purchase::count());
+    }
+
+    public function test_enlace_de_venta_solo_con_permiso_de_productos(): void
+    {
+        $this->actingAs($this->admin);
+        $p = $this->product(cost: 500);
+        $p->update(['selling_price' => 2200]);
+        Livewire::test(QuickRestock::class)->call('open', $p->id)->assertSee('Cambiar venta');
+
+        $sin = $this->product(cost: 500);
+        $sin->update(['selling_price' => 0]);
+        Livewire::test(QuickRestock::class)->call('open', $sin->id)->assertSee('Poner venta');
+    }
+
+    public function test_venta_por_debajo_del_costo_se_guarda(): void
+    {
+        $this->actingAs($this->admin);
+        $p = $this->product(cost: 500);
+
+        Livewire::test(QuickRestock::class)
+            ->call('open', $p->id)
+            ->set('sellingPrice', 300)
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $this->assertSame(300, $p->fresh()->selling_price);
+    }
+
+    public function test_si_falla_la_compra_no_cambia_ningun_precio(): void
+    {
+        $p = $this->product(cost: 500);
+        $p->update(['selling_price' => 2200]);
+
+        // Falla al pagar, después de recibir y cambiar precios: todo debe deshacerse.
+        $this->mock(\App\Services\FinanceTransactionService::class)
+            ->shouldReceive('recordExpenseFromPurchase')->andThrow(new \RuntimeException('boom'));
+
+        try {
+            app(PurchaseService::class)->quickRestock($p, 3, 650, $this->admin->id, null, 2500);
+            $this->fail('Debió fallar');
+        } catch (\Throwable) {
+        }
+
+        $fresh = $p->fresh();
+        $this->assertSame([2200, 500, 12], [$fresh->selling_price, $fresh->purchase_price, $fresh->quantity]);
+        $this->assertSame(0, Purchase::count());
+        $this->assertCount(0, $this->sellingAudits($p));
+    }
 }

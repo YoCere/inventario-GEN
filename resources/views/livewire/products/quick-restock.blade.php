@@ -26,6 +26,42 @@
                         this.costRaw = (this.baseCost / 100).toFixed(2);
                         this.$wire.unitCost = this.baseCost;
                     },
+                    {{-- Precio de venta opcional: cerrado = no se toca (el servidor recibe null o el mismo valor). --}}
+                    baseSelling: {{ (int) $baseSelling }},
+                    sellRaw: '',
+                    editingSell: false,
+                    armedKey: null,
+                    editSell() {
+                        this.editingSell = true;
+                        if (this.baseSelling > 0) this.setSell(this.baseSelling);
+                        this.$nextTick(() => this.$nextTick(() => { const el = this.$refs.sellBox.querySelector('input'); el.focus(); el.select(); }));
+                    },
+                    keepSell() {
+                        this.editingSell = false;
+                        this.sellRaw = '';
+                        this.$wire.sellingPrice = null;
+                    },
+                    setSell(c) {
+                        this.sellRaw = (c / 100).toFixed(2);
+                        this.$wire.sellingPrice = c;
+                    },
+                    get sellCents() {
+                        if (!this.editingSell) return this.baseSelling;
+                        return MoneyInput.parseMoneyToCents(this.sellRaw) ?? 0;
+                    },
+                    {{-- Mismo cálculo que la columna Margen de la tabla: (venta − costo) / costo. --}}
+                    get marginText() {
+                        const m = this.sellCents - this.cents;
+                        return this.fmt(m) + (this.cents > 0 ? ' (' + (Math.round(m / this.cents * 1000) / 10) + '%)' : '');
+                    },
+                    get belowCost() { return this.editingSell && this.sellCents > 0 && this.sellCents < this.cents; },
+                    {{-- Sugerido: mantiene el margen % anterior si cambió el costo. Nunca se aplica solo. --}}
+                    get suggested() {
+                        if (!(this.baseSelling > 0 && this.baseCost > 0 && this.cents > 0 && this.cents !== this.baseCost)) return null;
+                        const z = Math.round(this.baseSelling * this.cents / this.baseCost);
+                        return z === this.sellCents ? null : z;
+                    },
+                    get armed() { return this.belowCost && this.armedKey === this.sellCents + '/' + this.cents; },
                     stock: {{ $currentStock }},
                     money: @js($money),
                     clamp(v) { v = parseInt(v, 10); return isNaN(v) ? 1 : Math.min(100000, Math.max(1, v)); },
@@ -43,6 +79,8 @@
                     busy: false,
                     confirm() {
                         if (this.busy) return;
+                        {{-- Venta bajo costo no se bloquea: el primer toque solo avisa y pide «Confirmar igual». --}}
+                        if (this.belowCost && !this.armed) { this.armedKey = this.sellCents + '/' + this.cents; return; }
                         this.busy = true;
                         this.qty = this.clamp(this.qty);
                         {{-- Se manda el costo leído del campo, así el total que ve el usuario es el que se guarda. --}}
@@ -115,6 +153,42 @@
                         <p x-show="baseCost === 0" class="text-xs text-muted-foreground">Este producto aún no tiene precio de compra.</p>
                     </div>
                     @error('unitCost') <p class="text-sm text-destructive">{{ $message }}</p> @enderror
+
+                    @if($this->canEditPrice)
+                        {{-- Precio de venta (opcional): enlace discreto; la tarjeta se abre solo si se pide. --}}
+                        <button type="button" x-show="!editingSell" x-on:click="editSell()"
+                                class="flex min-h-10 w-full items-center justify-between gap-3 px-1 text-sm text-muted-foreground hover:text-foreground">
+                            <span class="tabular-nums" x-text="baseSelling > 0 ? 'Venta: ' + fmt(baseSelling) : 'Sin precio de venta'"></span>
+                            <span class="shrink-0 font-medium text-primary" x-text="baseSelling > 0 ? 'Cambiar venta ›' : 'Poner venta ›'">{{ $baseSelling > 0 ? 'Cambiar venta ›' : 'Poner venta ›' }}</span>
+                        </button>
+
+                        <div x-show="editingSell" x-cloak class="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-3">
+                            <div class="flex items-center justify-between gap-3">
+                                <label class="text-sm font-medium text-foreground">Precio de venta por unidad</label>
+                                <button type="button" x-on:click="keepSell()"
+                                        class="h-10 px-1 text-sm font-medium text-muted-foreground underline-offset-2 hover:underline"
+                                        x-text="baseSelling > 0 ? 'Usar el anterior' : 'Cancelar'"></button>
+                            </div>
+                            <div x-ref="sellBox" x-on:input="sellRaw = $event.target.value">
+                                <x-currency-input wire:model="sellingPrice" class="h-11 text-base" />
+                            </div>
+                            <p x-show="baseSelling > 0" class="text-xs text-muted-foreground">
+                                Antes: <span class="tabular-nums" x-text="fmt(baseSelling)"></span>
+                            </p>
+                            <p x-show="sellCents > 0" class="text-sm text-foreground">
+                                Margen: <span class="font-semibold tabular-nums" x-text="marginText"></span>
+                            </p>
+                            <div x-show="suggested" class="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+                                <span>Sugerido <span class="font-medium text-foreground tabular-nums" x-text="fmt(suggested || 0)"></span> (mantiene tu margen)</span>
+                                <button type="button" x-on:click="setSell(suggested)"
+                                        class="h-10 shrink-0 rounded-md border border-border bg-background px-3 font-medium text-primary hover:bg-muted active:scale-95 transition">Usar</button>
+                            </div>
+                            <p x-show="belowCost" class="rounded-md bg-amber-100 px-2 py-1.5 text-sm text-amber-900 dark:bg-amber-500/15 dark:text-amber-200">
+                                Vendes por debajo del costo (pierdes <span class="tabular-nums" x-text="fmt(cents - sellCents)"></span> por unidad)
+                            </p>
+                        </div>
+                        @error('sellingPrice') <p class="text-sm text-destructive">{{ $message }}</p> @enderror
+                    @endif
                 </div>
 
                 {{-- Proveedor --}}
@@ -149,7 +223,7 @@
                         Cancelar
                     </x-secondary-button>
                     <x-primary-button type="button" x-on:click="confirm()" x-bind:disabled="busy" wire:loading.attr="disabled" wire:target="save" class="h-11 justify-center">
-                        <span wire:loading.remove wire:target="save">Confirmar</span>
+                        <span wire:loading.remove wire:target="save" x-text="armed ? 'Confirmar igual' : 'Confirmar'">Confirmar</span>
                         <span wire:loading wire:target="save">Guardando…</span>
                     </x-primary-button>
                 </div>
