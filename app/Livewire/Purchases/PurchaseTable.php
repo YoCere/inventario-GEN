@@ -63,7 +63,11 @@ final class PurchaseTable extends PowerGridComponent
             ->add('purchase_date_formatted', fn(Purchase $model) => Carbon::parse($model->purchase_date)->format('d/m/Y'))
             ->add('total_formatted', fn(Purchase $model) => format_money((float) $model->total))
             ->add('status_badge', function(Purchase $model) {
-                return view('components.status-badge', ['status' => $model->status])->render();
+                $badge = view('components.status-badge', ['status' => $model->status])->render();
+
+                return $model->regularization_reason_id
+                    ? $badge . ' <span class="ml-1 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800" title="Registrada después de la fecha de compra">Regularizada</span>'
+                    : $badge;
             })
             ->add('date_period', fn() => '') // Campo virtual para filtro
             ->add('creator_name', fn(Purchase $model) => $model->creator ? $model->creator->name : '-')

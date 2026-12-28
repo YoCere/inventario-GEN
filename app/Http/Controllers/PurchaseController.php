@@ -18,6 +18,7 @@ use App\Services\Receipt\ReceiptParseException;
 use App\Services\Receipt\ReceiptData;
 use App\Services\Receipt\ReceiptLine;
 use App\Models\Supplier;
+use App\Models\RegularizationReason;
 
 class PurchaseController extends Controller
 {
@@ -38,7 +39,13 @@ class PurchaseController extends Controller
         return view('purchases.create', [
             'purchase' => new Purchase(),
             'statuses' => PurchaseStatus::cases(),
+            'reasons' => $this->regularizationReasons(),
         ]);
+    }
+
+    private function regularizationReasons()
+    {
+        return RegularizationReason::where('is_active', true)->orderBy('name')->get(['id', 'name']);
     }
 
     public function store(StorePurchaseRequest $request)
@@ -49,7 +56,7 @@ class PurchaseController extends Controller
                 $proofPath = $request->file('proof_image')->store('proofs', 'public');
             }
 
-            $data = $request->validated();
+            $data = $this->withRegularizationReason($request, $request->validated());
             $data['proof_image'] = $proofPath;
             $data['status'] = PurchaseStatus::DRAFT->value; // Force Draft on Create
 
@@ -65,6 +72,25 @@ class PurchaseController extends Controller
         } catch (\Exception $e) {
             return back()->withInput()->with('error', 'Error al crear la compra: ' . $e->getMessage());
         }
+    }
+
+    /** Resuelve el motivo (elegido o escrito en línea, sin duplicar) si la compra es una regularización. */
+    private function withRegularizationReason(StorePurchaseRequest|UpdatePurchaseRequest $request, array $data): array
+    {
+        unset($data['regularization_reason_new']);
+
+        if (! $request->isRegularization()) {
+            unset($data['regularization_reason_id'], $data['regularization_note']);
+
+            return $data;
+        }
+
+        $new = $request->validated('regularization_reason_new');
+        if (filled($new)) {
+            $data['regularization_reason_id'] = RegularizationReason::findOrCreateByName($new, Auth::id())->id;
+        }
+
+        return $data;
     }
 
     public function parseReceipt(
@@ -150,7 +176,7 @@ class PurchaseController extends Controller
 
     public function show(Purchase $purchase)
     {
-        $purchase->load(['supplier', 'creator', 'items.product.unit']);
+        $purchase->load(['supplier', 'creator', 'items.product.unit', 'regularizationReason']);
         return view('purchases.show', compact('purchase'));
     }
 
@@ -166,6 +192,7 @@ class PurchaseController extends Controller
         return view('purchases.edit', [
             'purchase' => $purchase,
             'statuses' => PurchaseStatus::cases(),
+            'reasons' => $this->regularizationReasons(),
         ]);
     }
 
@@ -177,7 +204,7 @@ class PurchaseController extends Controller
                 $proofPath = $request->file('proof_image')->store('proofs', 'public');
             }
 
-            $data = $request->validated();
+            $data = $this->withRegularizationReason($request, $request->validated());
             $data['proof_image'] = $proofPath;
             $data['status'] = $purchase->status->value; // Preserve existing status
 
