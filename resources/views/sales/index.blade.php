@@ -7,7 +7,7 @@
             <div class="flex flex-wrap items-center gap-2">
             @can('sales.regularize')
                 {{-- Venta que ya ocurrió y no se cargó a tiempo (queda marcada y sin factura). --}}
-                <x-secondary-button href="{{ route('sales.create', ['regularizar' => 1]) }}">
+                <x-secondary-button href="{{ route('sales.regularize') }}">
                     {{ __('Regularizar venta') }}
                 </x-secondary-button>
             @endcan

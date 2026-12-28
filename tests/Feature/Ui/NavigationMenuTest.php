@@ -58,7 +58,7 @@ class NavigationMenuTest extends TestCase
     {
         $this->assertSame([
             'Inicio' => [],
-            'Ventas' => ['-' => ['Vender', 'Ventas', 'Clientes']],
+            'Ventas' => ['-' => ['Vender', 'Regularizar venta', 'Ventas', 'Clientes']],
             'Compras' => ['-' => ['Compras', 'Proveedores']],
             'Productos' => [
                 '-' => ['Productos', 'Informe de productos', 'Tiempos de carga y venta', 'Kardex valorizado', 'Transferencias', 'Stock por ubicación'],
@@ -80,7 +80,7 @@ class NavigationMenuTest extends TestCase
     {
         $this->assertSame([
             'Inicio' => [],
-            'Ventas' => ['-' => ['Vender', 'Ventas', 'Clientes']],
+            'Ventas' => ['-' => ['Vender', 'Regularizar venta', 'Ventas', 'Clientes']],
             'Compras' => ['-' => ['Compras', 'Proveedores']],
             'Productos' => [
                 '-' => ['Productos', 'Informe de productos', 'Tiempos de carga y venta', 'Kardex valorizado', 'Transferencias', 'Stock por ubicación'],
@@ -96,7 +96,7 @@ class NavigationMenuTest extends TestCase
     {
         $this->assertSame([
             'Inicio' => [],
-            'Ventas' => ['-' => ['Vender', 'Ventas', 'Clientes']],
+            'Ventas' => ['-' => ['Vender', 'Regularizar venta', 'Ventas', 'Clientes']],
             'Compras' => ['-' => ['Compras', 'Proveedores']],
             'Productos' => [
                 '-' => ['Productos', 'Informe de productos', 'Tiempos de carga y venta'],

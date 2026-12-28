@@ -81,7 +81,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('restore-draft', 'restoreToDraft')->name('restore-draft');
     });
 
-    // Sales
+    // Sales (antes del resource: si no, 'regularizar' cae en sales/{sale})
+    Route::get('sales/regularizar', [SalesController::class, 'regularize'])
+        ->middleware('can:sales.regularize')->name('sales.regularize');
     Route::resource('sales', SalesController::class)->except(['edit', 'update']);
     Route::prefix('sales/{sale}')->name('sales.')->controller(SalesController::class)->group(function () {
         Route::get('print', 'print')->name('print');

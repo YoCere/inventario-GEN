@@ -69,6 +69,13 @@ final class Navigation
                             'match' => ['sales.create'],
                         ],
                         [
+                            'label' => 'Regularizar venta',
+                            'route' => 'sales.regularize',
+                            'icon' => 'clock',
+                            'can' => ['sales.regularize'],
+                            'match' => ['sales.regularize'],
+                        ],
+                        [
                             'label' => 'Ventas',
                             'route' => 'sales.index',
                             'icon' => 'receipt-percent',

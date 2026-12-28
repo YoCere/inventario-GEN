@@ -431,4 +431,18 @@ class SaleRegularizationTest extends TestCase
         }
         $this->assertFalse(\Spatie\Permission\Models\Role::findByName('staff')->hasPermissionTo('sales.regularize'));
     }
+
+    public function test_el_menu_lleva_a_regularizar_solo_a_quien_tiene_permiso(): void
+    {
+        $this->actingAs($this->admin)->get(route('dashboard'))
+            ->assertSee(route('sales.regularize'), false);
+        $this->actingAs($this->admin)->get(route('sales.regularize'))
+            ->assertOk()->assertSee('Regularizar venta');
+
+        $staff = User::factory()->create();
+        $staff->assignRole('staff');
+        $this->actingAs($staff)->get(route('dashboard'))
+            ->assertDontSee(route('sales.regularize'), false);
+        $this->actingAs($staff)->get(route('sales.regularize'))->assertForbidden();
+    }
 }

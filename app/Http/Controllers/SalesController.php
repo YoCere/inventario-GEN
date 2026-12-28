@@ -33,6 +33,13 @@ class SalesController extends Controller
         return view('sales.index');
     }
 
+    public function regularize(Request $request)
+    {
+        $request->merge(['regularizar' => 1]);
+
+        return $this->create($request);
+    }
+
     public function create(Request $request)
     {
         if ($request->boolean('regularizar')) {
