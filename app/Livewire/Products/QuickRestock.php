@@ -28,6 +28,10 @@ class QuickRestock extends Component
     /** Costo unitario en centavos. */
     public $unitCost = 0;
     public $supplierId = null;
+    /** Precio de venta nuevo en centavos; null = no tocar el del producto. */
+    public $sellingPrice = null;
+    #[Locked]
+    public int $baseSelling = 0;
 
     /** Cambia en cada apertura para re-inicializar el estado Alpine del panel. */
     #[Locked]
@@ -46,6 +50,8 @@ class QuickRestock extends Component
         $this->currentStock = (int) $model->quantity;
         $this->quantity = 1;
         $this->unitCost = (int) $model->purchase_price;
+        $this->baseSelling = (int) $model->selling_price;
+        $this->sellingPrice = null;
         $this->supplierId = $service->defaultRestockSupplierId($model);
         $this->openSeq++;
         unset($this->suppliers);
@@ -62,11 +68,18 @@ class QuickRestock extends Component
             'quantity'   => 'required|integer|min:1|max:100000',
             'unitCost'   => 'required|integer|min:1',
             'supplierId' => 'required|integer|exists:suppliers,id,deleted_at,NULL',
+            'sellingPrice' => 'nullable|integer|min:1',
         ], [
             'quantity.*'   => 'La cantidad debe ser un número entero entre 1 y 100.000.',
             'unitCost.*'   => 'El costo por unidad debe ser mayor a 0.',
             'supplierId.*' => 'Elige un proveedor.',
+            'sellingPrice.*' => 'El precio de venta debe ser mayor a 0.',
         ]);
+
+        $selling = $data['sellingPrice'] ?? null;
+        // Cambiar el precio de venta es editar el producto: se exige en el servidor, no solo se oculta.
+        abort_if($selling !== null && !$this->canEditPrice(), 403);
+        $selling = ($selling !== null && (int) $selling !== $this->baseSelling) ? (int) $selling : null;
 
         try {
             $purchase = $service->quickRestock(
@@ -75,6 +88,7 @@ class QuickRestock extends Component
                 (int) $data['unitCost'],
                 (int) auth()->id(),
                 (int) $data['supplierId'],
+                $selling,
             );
         } catch (PurchaseException $e) {
             $this->dispatch('toast', message: $e->getMessage(), type: 'error');
@@ -97,7 +111,7 @@ class QuickRestock extends Component
             $newStock,
             $purchase->invoice_number,
             format_money($purchase->total),
-        ));
+        ) . ($selling !== null ? ' · venta ' . format_money($this->baseSelling) . ' → ' . format_money($selling) : ''));
 
         $this->productId = null;
     }
@@ -106,6 +120,12 @@ class QuickRestock extends Component
     public function suppliers()
     {
         return Supplier::orderBy('name')->get(['id', 'name']);
+    }
+
+    #[Computed]
+    public function canEditPrice(): bool
+    {
+        return (bool) auth()->user()?->can('products.manage');
     }
 
     private function authorizeRestock(): void

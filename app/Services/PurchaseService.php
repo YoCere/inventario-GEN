@@ -45,6 +45,7 @@ class PurchaseService
                 ]);
 
                 $this->syncItems($purchase, $data->items);
+                $this->markRegularized($purchase, $data, $userId);
 
                 return $purchase;
 
@@ -74,6 +75,7 @@ class PurchaseService
                 // Full sync of items
                 $purchase->items()->delete();
                 $this->syncItems($purchase, $data->items);
+                $this->markRegularized($purchase, $data, (int) auth()->id());
 
                 return $purchase->refresh();
 
@@ -83,6 +85,29 @@ class PurchaseService
                 throw PurchaseException::updateFailed($e->getMessage(), ['id' => $purchase->id]);
             }
         });
+    }
+
+    /**
+     * Marca y audita una compra registrada con fecha pasada (la del documento del
+     * proveedor). Una compra = un documento (Art. 46.III): no se agrupa nada.
+     */
+    private function markRegularized(Purchase $purchase, PurchaseData $data, int $userId): void
+    {
+        if ($data->regularization_reason_id === null) {
+            return;
+        }
+
+        $purchase->update([
+            'regularization_reason_id' => $data->regularization_reason_id,
+            'regularization_note' => $data->regularization_note,
+        ]);
+
+        $this->auditService->log('compra.regularizada', $purchase, null, [
+            'fecha_operacion' => $data->purchase_date->toDateString(),
+            'fecha_registro' => BusinessTime::now()->toDateTimeString(),
+            'motivo' => $purchase->regularizationReason()->value('name'),
+            'nota' => $data->regularization_note,
+        ], $userId ?: null);
     }
 
     public function deletePurchase(Purchase $purchase): void
@@ -380,7 +405,7 @@ class PurchaseService
      * no se enteraría. Se asume contado (Inventario / Caja), igual que una
      * compra normal pagada con payment_method = cash.
      */
-    public function quickRestock(Product $product, int $quantity, int $unitCostCents, int $userId, ?int $supplierId = null): Purchase
+    public function quickRestock(Product $product, int $quantity, int $unitCostCents, int $userId, ?int $supplierId = null, ?int $sellingPriceCents = null): Purchase
     {
         if ($quantity < 1 || $quantity > 100000) {
             throw PurchaseException::creationFailed('La cantidad debe ser un número entero entre 1 y 100.000.', ['product_id' => $product->id]);
@@ -389,8 +414,12 @@ class PurchaseService
             // Costo 0 dejaría un asiento en cero y pisaría el precio de compra del producto con 0.
             throw PurchaseException::creationFailed('El costo por unidad debe ser mayor a 0.', ['product_id' => $product->id]);
         }
+        // null = no tocar el precio de venta; receiveItems lo aplica y audita con la referencia REP-.
+        if ($sellingPriceCents !== null && $sellingPriceCents < 1) {
+            throw PurchaseException::creationFailed('El precio de venta debe ser mayor a 0.', ['product_id' => $product->id]);
+        }
 
-        return DB::transaction(function () use ($product, $quantity, $unitCostCents, $userId, $supplierId) {
+        return DB::transaction(function () use ($product, $quantity, $unitCostCents, $userId, $supplierId, $sellingPriceCents) {
             // Mismo lock que usa receiveItems: serializa reposiciones del mismo producto.
             Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
 
@@ -410,7 +439,7 @@ class PurchaseService
             ]);
 
             $this->syncItems($purchase, [
-                new PurchaseItemData($product->id, $quantity, $unitCostCents, null),
+                new PurchaseItemData($product->id, $quantity, $unitCostCents, $sellingPriceCents),
             ]);
 
             $this->receiveItems($purchase->refresh());

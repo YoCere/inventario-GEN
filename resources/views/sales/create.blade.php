@@ -1,10 +1,58 @@
-<x-app-layout title="POS">
+<x-app-layout :title="$regularizar ? 'Regularizar venta' : 'POS'">
     <div class="mx-auto px-2 sm:px-4 lg:px-6 py-3"
         x-data="pos()"
         x-init="init()"
         @keydown.window.f1.prevent="$refs.searchInput && $refs.searchInput.focus()"
         @keydown.window.f3.prevent="openPaymentSheet()"
         @keydown.window.escape="paymentSheetOpen = false; cartDrawerOpen = false">
+
+        @if($regularizar)
+            {{-- Regularizar: venta que ya ocurrió y no se cargó. Fecha de registro = ahora (servidor). --}}
+            <section class="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 sm:p-4 space-y-3" aria-labelledby="reg-title">
+                <div class="flex items-start justify-between gap-2">
+                    <h2 id="reg-title" class="text-base font-bold text-amber-900">Regularizar venta · ¿Cuándo fue la venta?</h2>
+                    <a href="{{ route('sales.create') }}" class="text-xs font-semibold text-amber-800 underline shrink-0">Volver al POS</a>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label for="reg-date" class="block text-xs font-semibold text-amber-900">Fecha de la venta</label>
+                        <input id="reg-date" type="date" x-model="reg.date" required
+                               max="{{ \App\Support\BusinessTime::todayString() }}"
+                               @if($earliestDate) min="{{ $earliestDate }}" @endif
+                               class="mt-1 block w-full rounded-md border-amber-300 text-sm focus:ring-amber-500 focus:border-amber-500">
+                    </div>
+                    <div>
+                        <label for="reg-time" class="block text-xs font-semibold text-amber-900">Hora <span class="font-normal">(opcional)</span></label>
+                        <input id="reg-time" type="time" x-model="reg.time"
+                               class="mt-1 block w-full rounded-md border-amber-300 text-sm focus:ring-amber-500 focus:border-amber-500">
+                    </div>
+                    <div>
+                        <label for="reg-reason" class="block text-xs font-semibold text-amber-900">Motivo</label>
+                        <select id="reg-reason" x-model="reg.reasonId" required
+                                class="mt-1 block w-full rounded-md border-amber-300 text-sm focus:ring-amber-500 focus:border-amber-500">
+                            <option value="">Elegí un motivo…</option>
+                            @foreach($reasons as $reason)
+                                <option value="{{ $reason->id }}">{{ $reason->name }}</option>
+                            @endforeach
+                            <option value="new">+ Crear motivo</option>
+                        </select>
+                        <input type="text" x-show="reg.reasonId === 'new'" x-model="reg.newReason" maxlength="80"
+                               placeholder="Escribí el motivo" aria-label="Motivo nuevo"
+                               class="mt-2 block w-full rounded-md border-amber-300 text-sm focus:ring-amber-500 focus:border-amber-500">
+                    </div>
+                </div>
+                <div>
+                    <label for="reg-note" class="block text-xs font-semibold text-amber-900">Nota <span class="font-normal">(opcional)</span></label>
+                    <input id="reg-note" type="text" x-model="reg.note" maxlength="255"
+                           class="mt-1 block w-full rounded-md border-amber-300 text-sm focus:ring-amber-500 focus:border-amber-500">
+                </div>
+                <p class="text-xs text-amber-900">Se registra hoy {{ \App\Support\BusinessTime::now()->format('d/m/Y H:i') }} · Sin factura</p>
+                <p class="text-xs text-amber-800">La regularización no emite factura. Si el cliente pidió factura y no se emitió, emítela hoy en el SIAT; la fecha será la de hoy (Art. 32 RND 102100000011).</p>
+                <p class="text-xs text-amber-800" x-show="reg.reasonId !== '' && String(reg.reasonId) === String(contingencyReasonId)">
+                    Si emitiste facturas de contingencia o fuera de línea, regístralas en el SIAT en 48–72 h (Art. 29).
+                </p>
+            </section>
+        @endif
 
         {{-- ============================================================
              LAYOUT: catálogo izquierda + carrito sidebar derecha.
@@ -418,7 +466,7 @@
                                     </div>
                                 </div>
 
-                                @if(\App\Models\Setting::get('facturacion_activada','0') === '1')
+                                @if(! $regularizar && \App\Models\Setting::get('facturacion_activada','0') === '1')
                                     <label class="mt-2 flex items-center gap-2 text-sm text-gray-700 cursor-pointer select-none">
                                         <input type="checkbox" x-model="wantsInvoice"
                                                class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500">
@@ -541,6 +589,12 @@
                     isSubmitting: false,
                     wantsInvoice: false,
 
+                    // Modo regularizar: carrito aparte para no mezclarlo con el POS de mostrador.
+                    regularizar: @js($regularizar),
+                    storeKey: @js($regularizar ? 'reg_' : 'pos_'),
+                    contingencyReasonId: @js($contingencyReasonId ?? null),
+                    reg: { date: '', time: '', reasonId: '', newReason: '', note: '' },
+
                     products: [],
                     visibleProducts: [],
                     loadingProducts: false,
@@ -570,21 +624,21 @@
                     customerTs: null,
 
                     init() {
-                        const savedCart = localStorage.getItem('pos_cart');
+                        const savedCart = localStorage.getItem(this.storeKey + 'cart');
                         if (savedCart) this.cart = JSON.parse(savedCart);
-                        const savedCustomer = localStorage.getItem('pos_customer');
+                        const savedCustomer = localStorage.getItem(this.storeKey + 'customer');
                         if (savedCustomer) this.selectedCustomer = JSON.parse(savedCustomer);
-                        const savedPayment = localStorage.getItem('pos_payment');
+                        const savedPayment = localStorage.getItem(this.storeKey + 'payment');
                         if (savedPayment) this.payment = JSON.parse(savedPayment);
-                        const savedGlobalDiscount = localStorage.getItem('pos_globalDiscount');
+                        const savedGlobalDiscount = localStorage.getItem(this.storeKey + 'globalDiscount');
                         if (savedGlobalDiscount) this.globalDiscount = parseInt(savedGlobalDiscount);
                         const savedViewMode = localStorage.getItem('pos_view_mode');
                         if (savedViewMode) this.viewMode = savedViewMode;
 
-                        this.$watch('cart', (val) => localStorage.setItem('pos_cart', JSON.stringify(val)));
-                        this.$watch('selectedCustomer', (val) => localStorage.setItem('pos_customer', JSON.stringify(val)));
-                        this.$watch('payment', (val) => localStorage.setItem('pos_payment', JSON.stringify(val)));
-                        this.$watch('globalDiscount', (val) => localStorage.setItem('pos_globalDiscount', val));
+                        this.$watch('cart', (val) => localStorage.setItem(this.storeKey + 'cart', JSON.stringify(val)));
+                        this.$watch('selectedCustomer', (val) => localStorage.setItem(this.storeKey + 'customer', JSON.stringify(val)));
+                        this.$watch('payment', (val) => localStorage.setItem(this.storeKey + 'payment', JSON.stringify(val)));
+                        this.$watch('globalDiscount', (val) => localStorage.setItem(this.storeKey + 'globalDiscount', val));
                         this.$watch('viewMode', (val) => localStorage.setItem('pos_view_mode', val));
 
                         // Inicializa el draft del input efectivo con el valor formateado
@@ -700,7 +754,7 @@
                     },
 
                     clearStorage() {
-                        ['pos_cart', 'pos_customer', 'pos_payment', 'pos_globalDiscount'].forEach(k => localStorage.removeItem(k));
+                        [this.storeKey + 'cart', this.storeKey + 'customer', this.storeKey + 'payment', this.storeKey + 'globalDiscount'].forEach(k => localStorage.removeItem(k));
                     },
 
                     addToCart(product) {
@@ -830,6 +884,10 @@
                             this.$dispatch('toast', { message: '¡Pago insuficiente!', type: 'error' });
                             return;
                         }
+                        if (this.regularizar && (!this.reg.date || !this.reg.reasonId || (this.reg.reasonId === 'new' && !this.reg.newReason.trim()))) {
+                            this.$dispatch('toast', { message: 'Completá la fecha de la venta y el motivo.', type: 'error' });
+                            return;
+                        }
                         this.isSubmitting = true;
                         try {
                             const items = this.cart.map(item => ({
@@ -847,6 +905,18 @@
                                 wants_invoice: this.wantsInvoice,
                                 atendido_desde: this.atendidoDesde,
                             };
+                            if (this.regularizar) {
+                                Object.assign(payload, {
+                                    regularizar: 1,
+                                    wants_invoice: false,
+                                    status: 'completed',
+                                    operation_date: this.reg.date,
+                                    operation_time: this.reg.time || null,
+                                    regularization_reason_id: this.reg.reasonId === 'new' ? null : this.reg.reasonId,
+                                    regularization_reason_new: this.reg.reasonId === 'new' ? this.reg.newReason.trim() : null,
+                                    regularization_note: this.reg.note || null,
+                                });
+                            }
                             const res = await fetch('{{ route("sales.store") }}', {
                                 method: 'POST',
                                 headers: {
@@ -862,7 +932,10 @@
                                 if (data.print_url) window.open(data.print_url, '_blank');
                                 this.clearStorage();
                                 this.resetForm();
-                                this.$dispatch('toast', { message: '¡Venta exitosa!', type: 'success' });
+                                this.$dispatch('toast', { message: this.regularizar ? 'Venta regularizada' : '¡Venta exitosa!', type: 'success' });
+                                // Un motivo recién creado ya existe en el catálogo: recargar lo muestra en la lista.
+                                if (this.regularizar && this.reg.reasonId === 'new') window.location.reload();
+                                this.reg = { date: this.reg.date, time: '', reasonId: this.reg.reasonId, newReason: '', note: '' };
                             } else {
                                 this.$dispatch('toast', { message: data.message || 'Ocurrió un error', type: 'error' });
                             }

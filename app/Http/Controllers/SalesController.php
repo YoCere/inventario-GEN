@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Sale;
+use App\Models\RegularizationReason;
+use App\Support\RegularizationWindow;
 use App\DTOs\SaleData;
 use Illuminate\Http\Request;
 use App\Services\Metrics\TimingRecorder;
@@ -31,12 +33,23 @@ class SalesController extends Controller
         return view('sales.index');
     }
 
-    public function create()
+    public function create(Request $request)
     {
+        if ($request->boolean('regularizar')) {
+            abort_unless($request->user()->can('sales.regularize'), 403);
+
+            return view('sales.create', [
+                'regularizar' => true,
+                'reasons' => RegularizationReason::where('is_active', true)->orderBy('name')->get(['id', 'name']),
+                'earliestDate' => RegularizationWindow::earliestDate()?->toDateString(),
+                'contingencyReasonId' => RegularizationReason::where('normalized', RegularizationReason::normalize(RegularizationReason::CONTINGENCY))->value('id'),
+            ]);
+        }
+
         // El reloj arranca cuando la pantalla de cobro queda lista para atender.
         session([self::RELOJ_DEL_COBRO => now()->toIso8601String()]);
 
-        return view('sales.create');
+        return view('sales.create', ['regularizar' => false]);
     }
 
     public function store(StoreSaleRequest $request, SaleService $saleService)
@@ -45,12 +58,24 @@ class SalesController extends Controller
             $validated = $request->validated();
             $validated['created_by'] = Auth::id();
 
-            $saleData = SaleData::fromArray($validated);
+            if ($request->isRegularization()) {
+                $validated['sale_date'] = $request->operationDate()->toDateTimeString();
+                $reason = filled($validated['regularization_reason_new'] ?? null)
+                    ? RegularizationReason::findOrCreateByName($validated['regularization_reason_new'], Auth::id())
+                    : RegularizationReason::findOrFail($validated['regularization_reason_id']);
 
-            $sale = $saleService->createSale($saleData);
+                $sale = $saleService->regularize(
+                    SaleData::fromArray($validated),
+                    $reason,
+                    $validated['regularization_note'] ?? null,
+                );
+                // Sin métrica de tiempo de cobro: no hubo cliente esperando.
+            } else {
+                $sale = $saleService->createSale(SaleData::fromArray($validated));
 
-            // La venta ya está cobrada y guardada. Recién ahora se mide.
-            $this->anotarTiempoDelCobro($request);
+                // La venta ya está cobrada y guardada. Recién ahora se mide.
+                $this->anotarTiempoDelCobro($request);
+            }
 
             if ($request->wantsJson()) {
                 return response()->json([
@@ -58,7 +83,7 @@ class SalesController extends Controller
                     'message' => 'Venta creada correctamente',
                     'data' => $sale,
                     'print_url' => route('sales.print', $sale->id),
-                    'redirect' => route('sales.create')
+                    'redirect' => route('sales.create', $request->isRegularization() ? ['regularizar' => 1] : [])
                 ], 201);
             }
 
@@ -119,7 +144,7 @@ class SalesController extends Controller
 
     public function show(Sale $sale)
     {
-        $sale->load(['items.product.unit', 'customer', 'creator']);
+        $sale->load(['items.product.unit', 'customer', 'creator', 'regularizationReason']);
         return view('sales.show', compact('sale'));
     }
 
@@ -147,7 +172,7 @@ class SalesController extends Controller
 
     public function print(Sale $sale)
     {
-        $sale->load(['items.product.unit', 'customer', 'creator']);
+        $sale->load(['items.product.unit', 'customer', 'creator', 'regularizationReason']);
         return view('sales.print', compact('sale'));
     }
 

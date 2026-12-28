@@ -6,6 +6,7 @@ use Illuminate\Console\Command;
 use App\Models\Setting;
 use App\Models\Sale;
 use App\Models\Product;
+use App\Support\BusinessTime;
 use App\Jobs\SendTelegramMessage;
 use Illuminate\Support\Facades\DB;
 
@@ -25,7 +26,7 @@ class SendDailySummaryCommand extends Command
             return;
         }
 
-        $today = now()->toDate();
+        $today = BusinessTime::today();
         $message = $this->buildMessage($today);
 
         SendTelegramMessage::dispatch($chatId, $message);
@@ -34,7 +35,10 @@ class SendDailySummaryCommand extends Command
 
     private function buildMessage($date): string
     {
-        $sales = Sale::whereDate('created_at', $date)
+        // sale_date (día de la operación, hora local), no created_at: una venta
+        // regularizada hoy pertenece al día en que ocurrió.
+        $range = BusinessTime::dayRange($date);
+        $sales = Sale::whereBetween('sale_date', $range)
             ->where('status', 'completed')
             ->get();
 
@@ -44,7 +48,9 @@ class SendDailySummaryCommand extends Command
         // Top 3 products sold today
         $topProducts = DB::table('sale_items')
             ->join('products', 'products.id', '=', 'sale_items.product_id')
-            ->whereDate('sale_items.created_at', $date)
+            ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
+            ->whereBetween('sales.sale_date', $range)
+            ->where('sales.status', 'completed')
             ->selectRaw('products.name, products.id, sum(sale_items.quantity) as qty, products.unit_id')
             ->groupBy('sale_items.product_id', 'products.name', 'products.id', 'products.unit_id')
             ->orderByDesc('qty')

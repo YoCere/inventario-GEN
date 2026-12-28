@@ -32,6 +32,8 @@
                         </div>
                     </div>
 
+                    <x-regularized-line :model="$sale" :operation-date="$sale->sale_date" class="mb-6" />
+
                     <!-- Cuadrícula de Contenido -->
                     <div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
                         <!-- Cliente -->
