@@ -4,6 +4,13 @@
             <h2 class="font-semibold text-xl text-foreground leading-tight">
                 {{ __('Ventas') }}
             </h2>
+            <div class="flex flex-wrap items-center gap-2">
+            @can('sales.regularize')
+                {{-- Venta que ya ocurrió y no se cargó a tiempo (queda marcada y sin factura). --}}
+                <x-secondary-button href="{{ route('sales.create', ['regularizar' => 1]) }}">
+                    {{ __('Regularizar venta') }}
+                </x-secondary-button>
+            @endcan
             <x-primary-button
                 x-data
                 x-on:click="window.location.href = '{{ route('sales.create') }}'"
@@ -11,6 +18,7 @@
                 <x-heroicon-o-plus class="w-4 h-4 mr-2" />
                 {{ __('Crear una venta') }}
             </x-primary-button>
+            </div>
         </div>
     </x-slot>
 

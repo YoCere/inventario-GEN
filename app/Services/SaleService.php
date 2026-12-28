@@ -6,6 +6,8 @@ use Exception;
 use App\Models\Sale;
 use App\DTOs\SaleData;
 use App\Models\Product;
+use App\Models\RegularizationReason;
+use App\Support\BusinessTime;
 use App\Enums\SaleStatus;
 use App\Enums\PaymentMethod;
 use App\Exceptions\SaleException;
@@ -190,6 +192,40 @@ class SaleService
                     throw $e;
                 throw SaleException::creationFailed($e->getMessage(), ['data' => $data]);
             }
+        });
+    }
+
+    /**
+     * Registra hoy una venta que ocurrió antes (RND 102100000011).
+     *
+     * sale_date = fecha de operación (caja, asiento, kardex y reportes de ese día);
+     * created_at = registro real. Nunca factura: la factura con fecha pasada no existe
+     * (Art. 32), si correspondía se emite hoy en el SIAT aparte.
+     */
+    public function regularize(SaleData $data, RegularizationReason $reason, ?string $note = null): Sale
+    {
+        return DB::transaction(function () use ($data, $reason, $note) {
+            $sale = $this->createSale(SaleData::fromArray(array_merge($data->toArray(), [
+                'source' => 'regularizacion',
+                'wants_invoice' => false,
+            ])));
+
+            $sale->update([
+                'regularization_reason_id' => $reason->id,
+                'regularization_note' => $note,
+            ]);
+
+            $this->auditService->log('venta.regularizada', $sale, null, [
+                'fecha_operacion' => $sale->sale_date->toDateTimeString(),
+                'fecha_registro' => BusinessTime::now()->toDateTimeString(),
+                'motivo' => $reason->name,
+                'nota' => $note,
+            ], $data->created_by);
+
+            // El Inicio cachea rangos pasados: sin esto la venta tarda 30 min en aparecer.
+            DashboardStatsService::bumpCacheVersion();
+
+            return $sale;
         });
     }
 
