@@ -131,6 +131,19 @@ class Product extends Model
      * URL del tamaño "card" (~600px) para grids del catálogo público.
      * Cae al image_path legacy si todavía no se generó la galería.
      */
+    /** Miniatura (200px) para listas densas; sin ella cae a card/original/legacy. */
+    public function getThumbImageUrlAttribute(): string
+    {
+        $img = $this->primaryImage;
+        if ($img) {
+            return \Illuminate\Support\Facades\Storage::url($img->path_thumb ?: $img->path_card ?: $img->path_full ?: $img->path);
+        }
+
+        return $this->image_path
+            ? \Illuminate\Support\Facades\Storage::url($this->image_path)
+            : asset('images/placeholder-product.svg');
+    }
+
     public function getCardImageUrlAttribute(): string
     {
         $img = $this->primaryImage;

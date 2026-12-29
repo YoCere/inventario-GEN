@@ -66,6 +66,7 @@ class ProductController extends Controller
                 'sku'           => $product->sku,
                 'quantity'      => $product->quantity,
                 'image_url'     => $product->card_image_url,
+                'thumb_url'     => $product->thumb_image_url,
                 'featured'      => (bool) $product->featured,
                 'unit'          => $product->unit ? [
                     'symbol' => $product->unit->symbol,

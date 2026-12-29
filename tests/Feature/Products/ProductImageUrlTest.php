@@ -75,4 +75,23 @@ class ProductImageUrlTest extends TestCase
 
         $this->assertFalse($product->hasDisplayImage());
     }
+
+    public function test_thumb_url_usa_la_miniatura_y_sin_ella_cae_a_la_tarjeta(): void
+    {
+        $product = Product::factory()->create(['image_path' => null]);
+        $img = $this->primaryImage($product);
+        $this->assertStringContainsString('uuid_thumb.webp', $product->fresh()->thumb_image_url);
+
+        $img->update(['path_thumb' => null]);
+        $this->assertStringContainsString('uuid_card.webp', $product->fresh()->thumb_image_url);
+    }
+
+    public function test_thumb_url_de_foto_vieja_sin_galeria_sigue_mostrandose(): void
+    {
+        $product = Product::factory()->create(['image_path' => 'products/legacy.jpg']);
+        $this->assertStringContainsString('legacy.jpg', $product->thumb_image_url);
+
+        $sinFoto = Product::factory()->create(['image_path' => null]);
+        $this->assertStringContainsString('placeholder', $sinFoto->thumb_image_url);
+    }
 }

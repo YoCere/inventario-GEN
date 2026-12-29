@@ -114,7 +114,10 @@
                                         class="group relative bg-white border border-gray-200 rounded-lg overflow-hidden hover:border-indigo-400 hover:shadow-md transition-all text-left flex flex-col">
 
                                     <div class="relative aspect-square bg-gray-50 overflow-hidden">
+                                        {{-- srcset: el navegador baja la miniatura si el cuadro es chico y la de 600px en celular (2 columnas, pantalla densa). --}}
                                         <img :src="product.image_url" :alt="product.name"
+                                             :srcset="(product.thumb_url || product.image_url) + ' 200w, ' + product.image_url + ' 600w'"
+                                             sizes="(min-width: 1280px) 20vw, (min-width: 768px) 25vw, (min-width: 640px) 33vw, 50vw"
                                              loading="lazy"
                                              class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                                              onerror="this.src='{{ asset('images/placeholder-product.svg') }}'">
@@ -167,7 +170,7 @@
                             <template x-for="product in visibleProducts" :key="'l-'+product.id">
                                 <button @click="addToCart(product)"
                                         class="w-full flex items-center gap-3 px-3 py-2 hover:bg-indigo-50 transition-colors text-left">
-                                    <img :src="product.image_url" :alt="product.name" class="w-10 h-10 object-cover rounded bg-gray-100 shrink-0"
+                                    <img :src="product.thumb_url || product.image_url" :alt="product.name" loading="lazy" class="w-10 h-10 object-cover rounded bg-gray-100 shrink-0"
                                          onerror="this.src='{{ asset('images/placeholder-product.svg') }}'">
                                     <div class="flex-1 min-w-0">
                                         <p class="text-sm font-medium text-gray-900 truncate" x-text="product.name"></p>
